@@ -1,0 +1,26 @@
+workflows:
+  mediahub-ios-unsigned:
+    name: MediaHub Unsigned iOS IPA
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Install dependencies
+        script: flutter pub get
+      - name: Generate localizations
+        script: flutter gen-l10n
+      - name: Run build_runner
+        script: dart run build_runner build
+      - name: Build unsigned iOS Release
+        script: flutter build ios --release --no-codesign
+      - name: Package MediaHub.ipa
+        script: |
+          rm -rf Payload MediaHub.ipa
+          mkdir -p Payload
+          cp -r build/ios/iphoneos/Runner.app Payload/Runner.app
+          zip -r -y MediaHub.ipa Payload
+    artifacts:
+      - MediaHub.ipa

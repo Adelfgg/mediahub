@@ -1,0 +1,54 @@
+name: Build Unsigned iOS IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Show versions
+        run: |
+          flutter --version
+          xcodebuild -version
+          pod --version
+
+      - name: Install Dart & Flutter dependencies
+        run: flutter pub get
+
+      - name: Generate localizations
+        run: flutter gen-l10n
+
+      - name: Run build_runner (Riverpod + Drift)
+        run: dart run build_runner build
+
+      - name: Build unsigned iOS Release (.app)
+        run: flutter build ios --release --no-codesign
+
+      - name: Package unsigned MediaHub.ipa
+        run: |
+          rm -rf build/ipa Payload MediaHub.ipa
+          mkdir -p Payload
+          cp -r build/ios/iphoneos/Runner.app Payload/Runner.app
+          zip -r -y MediaHub.ipa Payload
+          ls -lh MediaHub.ipa
+
+      - name: Upload MediaHub.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MediaHub-unsigned-ipa
+          path: MediaHub.ipa
+          retention-days: 30

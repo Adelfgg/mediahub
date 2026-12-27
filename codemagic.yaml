@@ -38,13 +38,41 @@ workflows:
           cd ios
           pod install
       - name: Build unsigned release app
-        script: flutter build ios --release --no-codesign
+        script: |
+          set -euo pipefail
+          flutter build ios --release --no-codesign --config-only
+          xcodebuild \
+            -workspace ios/Runner.xcworkspace \
+            -scheme Runner \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            BUILD_DIR="$(pwd)/build/ios" \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            EXPANDED_CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            build
       - name: Package MediaHub.ipa
         script: |
+          set -euo pipefail
+          APP_PATH="build/ios/Release-iphoneos/Runner.app"
+          if [ ! -d "$APP_PATH" ]; then
+            APP_PATH="build/ios/iphoneos/Runner.app"
+          fi
+          test -d "$APP_PATH"
+          test -d "$APP_PATH/Frameworks/App.framework"
+          test -d "$APP_PATH/Frameworks/Flutter.framework"
+          rm -rf build/ipa build/MediaHub.ipa
           mkdir -p build/ipa/Payload
-          cp -R build/ios/iphoneos/Runner.app build/ipa/Payload/Runner.app
+          cp -R "$APP_PATH" build/ipa/Payload/Runner.app
           rm -rf build/ipa/Payload/Runner.app/_CodeSignature
           cd build/ipa
           zip -r -y ../MediaHub.ipa Payload
+          ls -lh ../MediaHub.ipa
     artifacts:
       - build/MediaHub.ipa

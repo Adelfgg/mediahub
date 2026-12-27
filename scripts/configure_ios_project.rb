@@ -84,33 +84,13 @@ if File.exist?(entitlements_path)
   runner_group.files.find { |f| f.path == entitlements_name } || runner_group.new_file(entitlements_name)
 end
 
-project.targets.each do |target|
-  target.build_configurations.each do |config|
-    settings = config.build_settings
-    settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
-    settings['SWIFT_VERSION'] = '5.0'
-    settings['ENABLE_BITCODE'] = 'NO'
-    settings['CODE_SIGN_STYLE'] = 'Manual'
-    settings['CODE_SIGNING_ALLOWED'] = 'NO'
-    settings['CODE_SIGNING_REQUIRED'] = 'NO'
-    settings['CODE_SIGN_IDENTITY'] = ''
-    settings['EXPANDED_CODE_SIGN_IDENTITY'] = ''
-    settings['DEVELOPMENT_TEAM'] = ''
-    settings['PROVISIONING_PROFILE_SPECIFIER'] = ''
+disable_signing = lambda do |settings|
+  settings.delete_if do |key, _|
+    key.start_with?('CODE_SIGN_IDENTITY') ||
+      key.start_with?('PROVISIONING_PROFILE') ||
+      key.start_with?('DEVELOPMENT_TEAM') ||
+      key == 'CODE_SIGN_ENTITLEMENTS'
   end
-end
-
-runner_target.build_configurations.each do |config|
-  settings = config.build_settings
-  settings['PRODUCT_BUNDLE_IDENTIFIER'] = bundle_id
-  settings['CODE_SIGN_ENTITLEMENTS'] = 'Runner/Runner.entitlements'
-  settings['ASSETCATALOG_COMPILER_APPICON_NAME'] = 'AppIcon'
-  settings['ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS'] = 'YES'
-end
-
-project.build_configurations.each do |config|
-  settings = config.build_settings
-  settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
   settings['CODE_SIGN_STYLE'] = 'Manual'
   settings['CODE_SIGNING_ALLOWED'] = 'NO'
   settings['CODE_SIGNING_REQUIRED'] = 'NO'
@@ -118,6 +98,39 @@ project.build_configurations.each do |config|
   settings['EXPANDED_CODE_SIGN_IDENTITY'] = ''
   settings['DEVELOPMENT_TEAM'] = ''
   settings['PROVISIONING_PROFILE_SPECIFIER'] = ''
+end
+
+# Switch Xcode TargetAttributes off Automatic signing so CI never requests a Team
+target_attrs = project.root_object.attributes['TargetAttributes']
+if target_attrs.is_a?(Hash)
+  target_attrs.each_value do |attrs|
+    next unless attrs.is_a?(Hash)
+    attrs['ProvisioningStyle'] = 'Manual'
+    attrs.delete('DevelopmentTeam')
+  end
+end
+
+project.targets.each do |target|
+  target.build_configurations.each do |config|
+    settings = config.build_settings
+    settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
+    settings['SWIFT_VERSION'] = '5.0'
+    settings['ENABLE_BITCODE'] = 'NO'
+    disable_signing.call(settings)
+  end
+end
+
+runner_target.build_configurations.each do |config|
+  settings = config.build_settings
+  settings['PRODUCT_BUNDLE_IDENTIFIER'] = bundle_id
+  settings['ASSETCATALOG_COMPILER_APPICON_NAME'] = 'AppIcon'
+  settings['ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS'] = 'YES'
+end
+
+project.build_configurations.each do |config|
+  settings = config.build_settings
+  settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
+  disable_signing.call(settings)
 end
 
 project.save

@@ -69,13 +69,39 @@ jobs:
           pod install --verbose
 
       - name: Build unsigned iOS Release app
-        run: flutter build ios --release --no-codesign
+        run: |
+          set -euo pipefail
+          flutter build ios --release --no-codesign --config-only
+          xcodebuild \
+            -workspace ios/Runner.xcworkspace \
+            -scheme Runner \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            BUILD_DIR="$(pwd)/build/ios" \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            EXPANDED_CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            build
 
       - name: Package Runner.app into unsigned MediaHub.ipa
         run: |
-          rm -rf build/ipa Payload MediaHub.ipa
+          set -euo pipefail
+          APP_PATH="build/ios/Release-iphoneos/Runner.app"
+          if [ ! -d "$APP_PATH" ]; then
+            APP_PATH="build/ios/iphoneos/Runner.app"
+          fi
+          test -d "$APP_PATH"
+          test -d "$APP_PATH/Frameworks/App.framework"
+          test -d "$APP_PATH/Frameworks/Flutter.framework"
+          rm -rf build/ipa Payload build/MediaHub.ipa
           mkdir -p build/ipa/Payload
-          cp -R build/ios/iphoneos/Runner.app build/ipa/Payload/Runner.app
+          cp -R "$APP_PATH" build/ipa/Payload/Runner.app
           # Strip any stray code signature so Sideloadly / AltStore re-signs cleanly
           rm -rf build/ipa/Payload/Runner.app/_CodeSignature
           cd build/ipa

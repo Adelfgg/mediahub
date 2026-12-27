@@ -1,54 +1,91 @@
-name: Build Unsigned iOS IPA
+name: Build Unsigned iOS IPA (MediaHub)
 
 on:
-  push:
-    branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      bundle_id:
+        description: 'iOS Bundle Identifier (e.g. com.yourname.mediahub)'
+        required: false
+        default: 'com.myname.mediahub'
+  push:
+    branches:
+      - main
 
 jobs:
-  build-ios:
+  build_ios_ipa:
+    name: Build Unsigned MediaHub.ipa
     runs-on: macos-latest
     timeout-minutes: 45
+
+    env:
+      BUNDLE_ID: ${{ github.event.inputs.bundle_id || vars.IOS_BUNDLE_ID || 'com.myname.mediahub' }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Flutter (stable)
+      - name: Setup Flutter (stable)
         uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
 
-      - name: Show versions
+      - name: Verify Flutter & Xcode toolchain
         run: |
           flutter --version
           xcodebuild -version
           pod --version
 
-      - name: Install Dart & Flutter dependencies
+      - name: Bootstrap Xcode iOS scaffolding if missing (for Windows repos)
+        run: |
+          if [ ! -d "ios/Runner.xcodeproj" ]; then
+            echo "ios/Runner.xcodeproj not found — generating clean iOS project while preserving custom Runner files, AppIcon, and LaunchScreen..."
+            mkdir -p /tmp/mediahub_ios_backup
+            cp -R ios/Runner/* /tmp/mediahub_ios_backup/
+            cp ios/Podfile /tmp/mediahub_ios_backup/Podfile
+            ORG_PREFIX="${BUNDLE_ID%.*}"
+            flutter create --platforms=ios --org "${ORG_PREFIX}" --project-name mediahub .
+            rm -rf ios/Runner/Assets.xcassets/AppIcon.appiconset
+            cp -R /tmp/mediahub_ios_backup/* ios/Runner/
+            cp /tmp/mediahub_ios_backup/Podfile ios/Podfile
+            rm -rf /tmp/mediahub_ios_backup
+          fi
+
+      - name: Register Swift platform channels, generate all AppIcon sizes & set iOS 15+ config
+        run: ruby scripts/configure_ios_project.rb "${BUNDLE_ID}"
+
+      - name: Install Dart dependencies
         run: flutter pub get
 
-      - name: Generate localizations
-        run: flutter gen-l10n
+      - name: Generate localizations, Drift DB, and Riverpod providers
+        run: |
+          flutter gen-l10n
+          dart run build_runner build --delete-conflicting-outputs
 
-      - name: Run build_runner (Riverpod + Drift)
-        run: dart run build_runner build
+      - name: Install CocoaPods
+        working-directory: ios
+        run: |
+          pod repo update
+          pod install --verbose
 
-      - name: Build unsigned iOS Release (.app)
+      - name: Build unsigned iOS Release app
         run: flutter build ios --release --no-codesign
 
-      - name: Package unsigned MediaHub.ipa
+      - name: Package Runner.app into unsigned MediaHub.ipa
         run: |
           rm -rf build/ipa Payload MediaHub.ipa
-          mkdir -p Payload
-          cp -r build/ios/iphoneos/Runner.app Payload/Runner.app
-          zip -r -y MediaHub.ipa Payload
-          ls -lh MediaHub.ipa
+          mkdir -p build/ipa/Payload
+          cp -R build/ios/iphoneos/Runner.app build/ipa/Payload/Runner.app
+          # Strip any stray code signature so Sideloadly / AltStore re-signs cleanly
+          rm -rf build/ipa/Payload/Runner.app/_CodeSignature
+          cd build/ipa
+          zip -r -y ../MediaHub.ipa Payload
+          cd ..
+          ls -lh build/MediaHub.ipa
 
       - name: Upload MediaHub.ipa artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MediaHub-unsigned-ipa
-          path: MediaHub.ipa
-          retention-days: 30
+          name: MediaHub-iOS-Unsigned-IPA
+          path: build/MediaHub.ipa
+          retention-days: 14

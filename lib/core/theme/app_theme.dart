@@ -1,80 +1,98 @@
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
 
-/// Material 3 themes (dark is the default in settings).
 abstract final class AppTheme {
-  static const _seed = Color(0xFF6750A4);
+  static const Color iosBlueDark = Color(0xFF0A84FF);
+  static const Color iosBlueLight = Color(0xFF007AFF);
 
-  static ThemeData light() => _build(Brightness.light);
-  static ThemeData dark() => _build(Brightness.dark);
-
-  static ThemeData _build(Brightness brightness) {
-    final scheme = ColorScheme.fromSeed(seedColor: _seed, brightness: brightness);
-    final isDark = brightness == Brightness.dark;
-    final base = ThemeData(
-      useMaterial3: true,
-      colorScheme: scheme,
-      brightness: brightness,
-      scaffoldBackgroundColor: isDark ? const Color(0xFF0F0D13) : scheme.surface,
-      visualDensity: VisualDensity.standard,
-      splashFactory: InkSparkle.splashFactory,
-    );
-
-    return base.copyWith(
-      pageTransitionsTheme: const PageTransitionsTheme(
-        builders: {
-          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
-          TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
-        },
-      ),
-      appBarTheme: AppBarTheme(
-        centerTitle: false,
-        scrolledUnderElevation: 2,
-        backgroundColor: base.scaffoldBackgroundColor,
-        surfaceTintColor: scheme.surfaceTint,
-        titleTextStyle: base.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
-      ),
-      navigationBarTheme: NavigationBarThemeData(
-        height: 68,
-        indicatorColor: scheme.secondaryContainer,
-        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-        backgroundColor: isDark ? const Color(0xFF17141D) : scheme.surfaceContainer,
-      ),
-      cardTheme: CardThemeData(
-        elevation: 0,
-        clipBehavior: Clip.antiAlias,
-        color: scheme.surfaceContainerHigh,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      ),
-      listTileTheme: const ListTileThemeData(
-        contentPadding: EdgeInsets.symmetric(horizontal: 16),
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide.none,
+  static CupertinoThemeData iosDark() {
+    return const CupertinoThemeData(
+      brightness: Brightness.dark,
+      primaryColor: iosBlueDark,
+      primaryContrastingColor: CupertinoColors.white,
+      scaffoldBackgroundColor: Color(0xFF000000),
+      barBackgroundColor: Color(0xCC161618),
+      textTheme: CupertinoTextThemeData(
+        primaryColor: iosBlueDark,
+        textStyle: TextStyle(
+          fontFamily: '.SF Pro Text',
+          color: CupertinoColors.white,
+          fontSize: 16,
+          letterSpacing: -0.32,
         ),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      ),
-      chipTheme: base.chipTheme.copyWith(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ),
-      bottomSheetTheme: BottomSheetThemeData(
-        showDragHandle: true,
-        backgroundColor: scheme.surfaceContainerLow,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        navLargeTitleTextStyle: TextStyle(
+          fontFamily: '.SF Pro Display',
+          color: CupertinoColors.white,
+          fontSize: 34,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.37,
+        ),
+        navTitleTextStyle: TextStyle(
+          fontFamily: '.SF Pro Text',
+          color: CupertinoColors.white,
+          fontSize: 17,
+          fontWeight: FontWeight.w600,
+          letterSpacing: -0.41,
         ),
       ),
-      snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
-      sliderTheme: base.sliderTheme.copyWith(
-        trackHeight: 3,
-        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
-        overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
-      ),
-      cupertinoOverrideTheme: CupertinoThemeData(brightness: brightness, primaryColor: scheme.primary),
     );
+  }
+
+  static CupertinoThemeData iosLight() {
+    return const CupertinoThemeData(
+      brightness: Brightness.light,
+      primaryColor: iosBlueLight,
+      primaryContrastingColor: CupertinoColors.white,
+      scaffoldBackgroundColor: Color(0xFFF2F2F7),
+      barBackgroundColor: Color(0xCCF9F9F9),
+      textTheme: CupertinoTextThemeData(
+        primaryColor: iosBlueLight,
+        textStyle: TextStyle(
+          fontFamily: '.SF Pro Text',
+          color: CupertinoColors.black,
+          fontSize: 16,
+          letterSpacing: -0.32,
+        ),
+        navLargeTitleTextStyle: TextStyle(
+          fontFamily: '.SF Pro Display',
+          color: CupertinoColors.black,
+          fontSize: 34,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.37,
+        ),
+        navTitleTextStyle: TextStyle(
+          fontFamily: '.SF Pro Text',
+          color: CupertinoColors.black,
+          fontSize: 17,
+          fontWeight: FontWeight.w600,
+          letterSpacing: -0.41,
+        ),
+      ),
+    );
+  }
+
+  /// Semantic grouped card surface matching iOS Settings / Apple Music.
+  static Color groupedSurface(BuildContext context) {
+    return CupertinoColors.secondarySystemGroupedBackground
+        .resolveFrom(context);
+  }
+
+  /// Semantic elevated control fill matching iOS search fields & pills.
+  static Color tertiaryFill(BuildContext context) {
+    return CupertinoColors.tertiarySystemFill.resolveFrom(context);
+  }
+
+  /// Hairline iOS 0.5pt separator.
+  static Color separator(BuildContext context) {
+    return CupertinoColors.separator.resolveFrom(context);
+  }
+
+  /// Primary semantic label.
+  static Color label(BuildContext context) {
+    return CupertinoColors.label.resolveFrom(context);
+  }
+
+  /// Secondary muted iOS label.
+  static Color secondaryLabel(BuildContext context) {
+    return CupertinoColors.secondaryLabel.resolveFrom(context);
   }
 }

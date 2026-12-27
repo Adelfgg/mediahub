@@ -1,71 +1,72 @@
 name: mediahub
-description: "MediaHub – videos, audio converter, music player and IPTV for iOS."
+description: Personal iOS media library, audio converter, audio player, and IPTV/stream player built for sideloading.
 publish_to: 'none'
 version: 1.0.0+1
 
 environment:
-  sdk: ^3.10.0
-  flutter: ">=3.38.0"
+  sdk: '>=3.5.0 <4.0.0'
+  flutter: '>=3.24.0'
 
 dependencies:
   flutter:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
+  cupertino_icons: ^1.0.8
 
   # State management & routing
-  flutter_riverpod: 3.5.0
-  riverpod_annotation: 4.0.8
-  go_router: 18.2.1
+  flutter_riverpod: ^2.6.1
+  riverpod_annotation: ^2.6.1
+  go_router: ^14.8.1
 
-  # Persistence
-  drift: 2.36.0
-  drift_flutter: 0.3.1
-  shared_preferences: 2.5.6
-  flutter_secure_storage: 11.2.0
-  path_provider: 2.1.7
-  path: 1.9.1
+  # Local database (Drift chosen over Isar because Isar v3 is unmaintained on recent Dart SDKs)
+  drift: ^2.24.0
+  drift_flutter: ^0.2.4
+  sqlite3_flutter_libs: ^0.5.30
 
-  # Media sources
-  photo_manager: 3.12.0
-  file_picker: 13.6.3
+  # Preferences & secure credentials
+  shared_preferences: ^2.5.2
+  flutter_secure_storage: ^9.2.4
 
-  # Conversion (maintained community fork of ffmpeg_kit, audio-only variant)
-  ffmpeg_kit_flutter_new_audio: 4.0.2
+  # Device media, Files app import, sharing, permissions
+  photo_manager: ^3.6.4
+  file_picker: ^9.0.2
+  share_plus: ^10.1.4
+  path_provider: ^2.1.5
+  permission_handler: ^11.4.0
 
-  # Video engine (libmpv)
-  media_kit: 1.2.6
-  media_kit_video: 2.0.1
-  media_kit_libs_video: 1.0.7
+  # Audio conversion (maintained community fork replacing discontinued arthenica/ffmpeg_kit_flutter)
+  ffmpeg_kit_flutter_new_audio: ^4.0.0
 
-  # Audio engine + background/lock screen
-  just_audio: 0.10.6
-  audio_service: 0.18.19
-  audio_session: 0.2.4
+  # Audio playback & iOS lock-screen / Control Center integration
+  just_audio: ^0.9.46
+  audio_service: ^0.18.17
+  audio_session: ^0.1.25
 
-  # Networking & UI helpers
-  dio: 5.11.1
-  cached_network_image: 4.1.2
-  share_plus: 13.3.1
-  permission_handler: 13.1.1
-  wakelock_plus: 1.8.2
-  screen_brightness: 2.1.12
-  volume_controller: 3.7.1
-  package_info_plus: 10.2.2
+  # Video & IPTV playback (libmpv for .ts/.mkv/.m3u8/custom headers)
+  media_kit: ^1.1.11
+  media_kit_video: ^1.2.5
+  media_kit_libs_ios_video: ^1.1.4
 
-  # Utilities
-  intl: 0.20.3
-  logger: 2.8.0
-  uuid: 4.7.0
-  collection: 1.19.1
+  # Networking, images, player hardware controls & utilities
+  dio: ^5.8.0
+  cached_network_image: ^3.4.1
+  screen_brightness: ^2.1.1
+  volume_controller: ^3.3.1
+  wakelock_plus: ^1.2.10
+  intl: ^0.19.0
+  path: ^1.9.1
+  uuid: ^4.5.1
+  logger: ^2.5.0
+  collection: ^1.19.1
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  flutter_lints: 6.0.0
-  build_runner: 2.17.2
-  riverpod_generator: 4.0.10
-  drift_dev: 2.36.0
+  flutter_lints: ^5.0.0
+  build_runner: ^2.4.15
+  riverpod_generator: ^2.6.3
+  drift_dev: ^2.24.0
 
 flutter:
   uses-material-design: true

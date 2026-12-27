@@ -1,171 +1,167 @@
-import 'dart:convert';
+import 'dart:isolate';
 
 import '../domain/stream_models.dart';
 
-/// Robust pure-Dart M3U / M3U8 IPTV playlist parser designed to run inside `Isolate.run`
-/// for smooth handling of 10,000+ channel playlists.
-///
-/// Supports:
-/// - `#EXTM3U` header with `url-tvg` / `x-tvg-url`
-/// - `#EXTINF` attributes (`tvg-id`, `tvg-name`, `tvg-logo`, `group-title`, quoted or unquoted)
-/// - `#EXTGRP` group fallback
-/// - `#EXTVLCOPT:http-user-agent=...` & `#EXTVLCOPT:http-referrer=...`
-/// - Pipe-suffix headers (`http://host/live.ts|User-Agent=...&Referer=...`)
-ParsedM3uPlaylist parseM3uContent(String raw) {
-  final lines = const LineSplitter().convert(raw.replaceFirst('\uFEFF', ''));
-  final channels = <ParsedM3uChannel>[];
-  String? epgUrl;
+abstract final class M3uParser {
+  static final _attrRegex = RegExp(
+    r'''([a-zA-Z0-9_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')''',
+  );
 
-  String? pendingTitle;
-  String? pendingTvgId;
-  String? pendingTvgName;
-  String? pendingLogo;
-  String pendingGroup = '';
-  String? pendingUserAgent;
-  String? pendingReferrer;
-
-  void resetPending() {
-    pendingTitle = null;
-    pendingTvgId = null;
-    pendingTvgName = null;
-    pendingLogo = null;
-    pendingGroup = '';
-    pendingUserAgent = null;
-    pendingReferrer = null;
+  /// Parses large M3U playlists (10,000+ channels) in a background isolate so the UI never drops frames.
+  static Future<List<ParsedM3uChannel>> parseInIsolate(String rawContent) {
+    return Isolate.run(() => parseSync(rawContent));
   }
 
-  for (final rawLine in lines) {
-    final line = rawLine.trim();
-    if (line.isEmpty) continue;
-
-    if (line.startsWith('#EXTM3U')) {
-      final attrs = _parseAttributes(line);
-      epgUrl ??= attrs['x-tvg-url'] ?? attrs['url-tvg'];
-      continue;
-    }
-
-    if (line.startsWith('#EXTINF:')) {
-      resetPending();
-      final attrs = _parseAttributes(line);
-      pendingTvgId = _nullIfEmpty(attrs['tvg-id']);
-      pendingTvgName = _nullIfEmpty(attrs['tvg-name']);
-      pendingLogo = _nullIfEmpty(attrs['tvg-logo']);
-      pendingGroup = (attrs['group-title'] ?? '').trim();
-
-      final commaIdx = _findTitleComma(line);
-      final title = commaIdx >= 0 ? line.substring(commaIdx + 1).trim() : '';
-      pendingTitle = title.isNotEmpty ? title : (pendingTvgName ?? pendingTvgId ?? '');
-      continue;
-    }
-
-    if (line.startsWith('#EXTGRP:')) {
-      final grp = line.substring(8).trim();
-      if (grp.isNotEmpty) pendingGroup = grp;
-      continue;
-    }
-
-    if (line.startsWith('#EXTVLCOPT:')) {
-      final opt = line.substring(11).trim();
-      final lower = opt.toLowerCase();
-      if (lower.startsWith('http-user-agent=')) {
-        pendingUserAgent = _nullIfEmpty(opt.substring(16).trim());
-      } else if (lower.startsWith('http-referrer=')) {
-        pendingReferrer = _nullIfEmpty(opt.substring(14).trim());
-      } else if (lower.startsWith('http-referer=')) {
-        pendingReferrer = _nullIfEmpty(opt.substring(13).trim());
-      }
-      continue;
-    }
-
-    if (line.startsWith('#')) {
-      // Skip other directives (#EXT-X-..., #KODIPROP, comments).
-      continue;
-    }
-
-    // Stream URL line (may contain pipe-separated headers: url|User-Agent=...&Referer=...).
-    var streamUrl = line;
-    var ua = pendingUserAgent;
-    var ref = pendingReferrer;
-
-    final pipeIdx = line.indexOf('|');
-    if (pipeIdx > 0) {
-      streamUrl = line.substring(0, pipeIdx).trim();
-      final headerPart = line.substring(pipeIdx + 1);
-      for (final pair in headerPart.split('&')) {
-        final eq = pair.indexOf('=');
-        if (eq <= 0) continue;
-        final key = pair.substring(0, eq).trim().toLowerCase();
-        final value = Uri.decodeComponent(pair.substring(eq + 1).trim());
-        if (key == 'user-agent' && value.isNotEmpty) ua = value;
-        if ((key == 'referer' || key == 'referrer') && value.isNotEmpty) ref = value;
+  /// Finds the comma separating #EXTINF attributes from the channel display name,
+  /// safely ignoring commas inside quoted attribute values.
+  static int _findExtinfComma(String line) {
+    var inDoubleQuote = false;
+    var inSingleQuote = false;
+    for (var i = 0; i < line.length; i++) {
+      final ch = line.codeUnitAt(i);
+      if (ch == 0x22 && !inSingleQuote) {
+        inDoubleQuote = !inDoubleQuote;
+      } else if (ch == 0x27 && !inDoubleQuote) {
+        inSingleQuote = !inSingleQuote;
+      } else if (ch == 0x2C && !inDoubleQuote && !inSingleQuote) {
+        return i;
       }
     }
+    return -1;
+  }
 
-    if (!_looksLikeStreamUrl(streamUrl)) {
-      resetPending();
-      continue;
+  static List<ParsedM3uChannel> parseSync(String rawContent) {
+    final cleaned = rawContent.startsWith('\uFEFF')
+        ? rawContent.substring(1)
+        : rawContent;
+    final lines = cleaned.split(RegExp(r'\r?\n'));
+    final channels = <ParsedM3uChannel>[];
+
+    String? currentName;
+    String? tvgId;
+    String? tvgName;
+    String? logoUrl;
+    String groupTitle = 'Uncategorized';
+    String? userAgent;
+    String? referer;
+
+    for (final rawLine in lines) {
+      final line = rawLine.trim();
+      if (line.isEmpty) continue;
+
+      if (line.toUpperCase().startsWith('#EXTM3U')) {
+        continue;
+      }
+
+      if (line.toUpperCase().startsWith('#EXTINF:')) {
+        tvgId = null;
+        tvgName = null;
+        logoUrl = null;
+        groupTitle = 'Uncategorized';
+        userAgent = null;
+        referer = null;
+
+        final commaIdx = _findExtinfComma(line);
+        final metaPart =
+            commaIdx >= 0 ? line.substring(8, commaIdx) : line.substring(8);
+        currentName = commaIdx >= 0 ? line.substring(commaIdx + 1).trim() : '';
+
+        for (final match in _attrRegex.allMatches(metaPart)) {
+          final key = match.group(1)!.toLowerCase();
+          final value = (match.group(2) ?? match.group(3) ?? '').trim();
+          if (value.isEmpty) continue;
+          switch (key) {
+            case 'tvg-id':
+              tvgId = value;
+            case 'tvg-name':
+              tvgName = value;
+            case 'tvg-logo':
+              logoUrl = value;
+            case 'group-title':
+              groupTitle = value;
+          }
+        }
+        if (currentName.isEmpty) {
+          currentName = tvgName ?? 'Untitled Channel';
+        }
+        continue;
+      }
+
+      if (line.toUpperCase().startsWith('#EXTGRP:')) {
+        final grp = line.substring('#EXTGRP:'.length).trim();
+        if (grp.isNotEmpty) {
+          groupTitle = grp;
+        }
+        continue;
+      }
+
+      if (line.toUpperCase().startsWith('#EXTVLCOPT:')) {
+        final opt = line.substring('#EXTVLCOPT:'.length).trim();
+        final lower = opt.toLowerCase();
+        if (lower.startsWith('http-user-agent=')) {
+          userAgent = opt.substring('http-user-agent='.length).trim();
+        } else if (lower.startsWith('http-referrer=')) {
+          referer = opt.substring('http-referrer='.length).trim();
+        } else if (lower.startsWith('http-referer=')) {
+          referer = opt.substring('http-referer='.length).trim();
+        }
+        continue;
+      }
+
+      if (line.startsWith('#')) {
+        continue;
+      }
+
+      // Stream URL line (supports inline |User-Agent=...&Referer=... syntax)
+      var url = line;
+      if (url.contains('|')) {
+        final split = url.split('|');
+        url = split.first.trim();
+        final pipeParams = split.sublist(1).join('|').split('&');
+        for (final pair in pipeParams) {
+          final eq = pair.indexOf('=');
+          if (eq <= 0) continue;
+          final k = pair.substring(0, eq).trim().toLowerCase();
+          final rawV = pair.substring(eq + 1).trim();
+          String decodedV;
+          try {
+            decodedV = Uri.decodeComponent(rawV);
+          } catch (_) {
+            decodedV = rawV;
+          }
+          if (k == 'user-agent') userAgent ??= decodedV;
+          if (k == 'referer' || k == 'referrer') referer ??= decodedV;
+        }
+      }
+
+      final lowerUrl = url.toLowerCase();
+      if (lowerUrl.startsWith('http://') ||
+          lowerUrl.startsWith('https://') ||
+          lowerUrl.startsWith('rtmp://') ||
+          lowerUrl.startsWith('rtsp://') ||
+          lowerUrl.startsWith('mms://') ||
+          lowerUrl.startsWith('udp://')) {
+        channels.add(
+          ParsedM3uChannel(
+            name: (currentName != null && currentName.isNotEmpty)
+                ? currentName
+                : (tvgName ?? url),
+            streamUrl: url,
+            tvgId: tvgId,
+            tvgName: tvgName,
+            logoUrl: logoUrl,
+            groupTitle: groupTitle,
+            userAgent: userAgent,
+            referer: referer,
+          ),
+        );
+      }
+
+      currentName = null;
+      userAgent = null;
+      referer = null;
     }
 
-    final displayName = (pendingTitle?.isNotEmpty == true)
-        ? pendingTitle!
-        : (pendingTvgName?.isNotEmpty == true ? pendingTvgName! : 'Channel ${channels.length + 1}');
-
-    channels.add(
-      ParsedM3uChannel(
-        name: displayName,
-        url: streamUrl,
-        logo: pendingLogo,
-        groupTitle: pendingGroup,
-        tvgId: pendingTvgId,
-        tvgName: pendingTvgName,
-        userAgent: ua,
-        referrer: ref,
-        sortIndex: channels.length,
-      ),
-    );
-    resetPending();
+    return channels;
   }
-
-  return ParsedM3uPlaylist(channels: channels, epgUrl: epgUrl);
 }
-
-final _attrRegex = RegExp(r'([a-zA-Z0-9_\-]+)\s*=\s*(?:"([^"]*)"|' "'" r"([^']*)'" r'|([^\s,]+))');
-
-Map<String, String> _parseAttributes(String line) {
-  final map = <String, String>{};
-  for (final m in _attrRegex.allMatches(line)) {
-    final key = m.group(1)?.toLowerCase();
-    final val = m.group(2) ?? m.group(3) ?? m.group(4) ?? '';
-    if (key != null && key.isNotEmpty) map[key] = val;
-  }
-  return map;
-}
-
-/// Finds the first comma that is NOT inside double or single quotes.
-int _findTitleComma(String line) {
-  var inDouble = false;
-  var inSingle = false;
-  for (var i = 0; i < line.length; i++) {
-    final ch = line[i];
-    if (ch == '"' && !inSingle) {
-      inDouble = !inDouble;
-    } else if (ch == "'" && !inDouble) {
-      inSingle = !inSingle;
-    } else if (ch == ',' && !inDouble && !inSingle) {
-      return i;
-    }
-  }
-  return -1;
-}
-
-bool _looksLikeStreamUrl(String url) {
-  final lower = url.toLowerCase();
-  return lower.startsWith('http://') ||
-      lower.startsWith('https://') ||
-      lower.startsWith('rtmp://') ||
-      lower.startsWith('rtsp://') ||
-      lower.startsWith('udp://') ||
-      lower.startsWith('rtp://');
-}
-
-String? _nullIfEmpty(String? v) => (v == null || v.trim().isEmpty) ? null : v.trim();

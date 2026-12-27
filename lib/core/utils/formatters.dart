@@ -1,55 +1,32 @@
 import 'package:intl/intl.dart';
 
-/// Human-readable formatting helpers.
 abstract final class Formatters {
-  /// 75s -> "1:15", 3725s -> "1:02:05".
-  static String duration(Duration? d) {
-    if (d == null || d.isNegative) return '--:--';
-    final h = d.inHours;
-    final m = d.inMinutes.remainder(60);
-    final s = d.inSeconds.remainder(60);
-    final mm = h > 0 ? m.toString().padLeft(2, '0') : m.toString();
-    final ss = s.toString().padLeft(2, '0');
-    return h > 0 ? '$h:$mm:$ss' : '$mm:$ss';
-  }
-
-  static String durationMs(int? ms) => duration(ms == null ? null : Duration(milliseconds: ms));
-
-  /// 1536 -> "1.5 KB".
-  static String bytes(int? bytes, {int decimals = 1}) {
-    if (bytes == null || bytes <= 0) return '0 B';
-    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-    var value = bytes.toDouble();
-    var unit = 0;
-    while (value >= 1024 && unit < units.length - 1) {
-      value /= 1024;
-      unit++;
+  static String duration(Duration d) {
+    final totalSeconds = d.inSeconds;
+    final hours = totalSeconds ~/ 3600;
+    final minutes = (totalSeconds % 3600) ~/ 60;
+    final seconds = totalSeconds % 60;
+    final mm = minutes.toString().padLeft(2, '0');
+    final ss = seconds.toString().padLeft(2, '0');
+    if (hours > 0) {
+      return '$hours:$mm:$ss';
     }
-    return '${value.toStringAsFixed(unit == 0 ? 0 : decimals)} ${units[unit]}';
+    return '$mm:$ss';
   }
 
-  static String date(DateTime? date, String locale) {
-    if (date == null) return '';
-    return DateFormat.yMMMd(locale).format(date.toLocal());
-  }
-
-  static String dateTime(DateTime? date, String locale) {
-    if (date == null) return '';
-    return DateFormat.yMMMd(locale).add_Hm().format(date.toLocal());
-  }
-
-  /// Parses "hh:mm:ss", "mm:ss" or plain seconds. Returns null if invalid.
-  static Duration? parseDuration(String input) {
-    final text = input.trim();
-    if (text.isEmpty) return null;
-    final parts = text.split(':');
-    if (parts.length > 3) return null;
-    var seconds = 0.0;
-    for (final part in parts) {
-      final v = double.tryParse(part);
-      if (v == null || v < 0) return null;
-      seconds = seconds * 60 + v;
+  static String bytes(int bytes) {
+    if (bytes <= 0) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB'];
+    var size = bytes.toDouble();
+    var unitIdx = 0;
+    while (size >= 1024 && unitIdx < units.length - 1) {
+      size /= 1024;
+      unitIdx++;
     }
-    return Duration(milliseconds: (seconds * 1000).round());
+    return '${size.toStringAsFixed(unitIdx == 0 ? 0 : 1)} ${units[unitIdx]}';
+  }
+
+  static String shortDate(DateTime date, [String? locale]) {
+    return DateFormat.yMMMd(locale).format(date);
   }
 }

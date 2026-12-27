@@ -1,45 +1,43 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
-import 'core/utils/haptics.dart';
-import 'features/settings/presentation/settings_controller.dart';
-import 'l10n/app_localizations.dart';
+import 'features/settings/presentation/settings_provider.dart';
+import 'l10n/generated/app_localizations.dart';
 
 class MediaHubApp extends ConsumerWidget {
   const MediaHubApp({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final router = ref.watch(appRouterProvider);
     final settings = ref.watch(settingsControllerProvider);
-    Haptics.enabled = settings.hapticsEnabled;
+    final router = ref.watch(appRouterProvider);
+    final platformBrightness = MediaQuery.platformBrightnessOf(context);
 
-    return MaterialApp.router(
-      onGenerateTitle: (context) => AppLocalizations.of(context).appTitle,
+    final effectiveBrightness = switch (settings.themeMode) {
+      ThemeMode.dark => Brightness.dark,
+      ThemeMode.light => Brightness.light,
+      ThemeMode.system => platformBrightness,
+    };
+
+    return CupertinoApp.router(
       debugShowCheckedModeBanner: false,
-      routerConfig: router,
-      theme: AppTheme.light(),
-      darkTheme: AppTheme.dark(),
-      themeMode: settings.themeMode,
+      onGenerateTitle: (ctx) => AppLocalizations.of(ctx).appTitle,
+      theme: effectiveBrightness == Brightness.dark
+          ? AppTheme.iosDark()
+          : AppTheme.iosLight(),
       locale: settings.locale,
       supportedLocales: AppLocalizations.supportedLocales,
       localizationsDelegates: const [
         AppLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
         GlobalMaterialLocalizations.delegate,
         GlobalWidgetsLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
       ],
-      // Arabic -> RTL is applied automatically by GlobalWidgetsLocalizations.
-      localeResolutionCallback: (locale, supported) {
-        if (locale == null) return supported.first;
-        return supported.firstWhere(
-          (l) => l.languageCode == locale.languageCode,
-          orElse: () => supported.first,
-        );
-      },
+      routerConfig: router,
     );
   }
 }

@@ -1,88 +1,57 @@
-enum AudioTrackSource { converted, imported, musicLibrary }
+import 'dart:typed_data';
 
-/// Unified audio track model for both local app files and iPhone Music library items.
+enum AudioOrigin { converted, imported, musicLibrary }
+
+enum AudioSortField { date, title, size }
+
 class AudioTrack {
   const AudioTrack({
     required this.id,
-    required this.uri,
     required this.title,
-    this.artist,
-    this.album,
-    this.duration = Duration.zero,
+    required this.artist,
+    required this.album,
+    required this.duration,
+    required this.origin,
+    required this.isAvailable,
+    this.uri,
+    this.filePath,
     this.sizeBytes = 0,
-    this.format = '',
-    required this.source,
-    this.isAvailable = true,
-    this.unavailableReason,
-    this.artworkPath,
-    this.localPath,
-    this.musicPersistentId,
-    this.addedAt,
-    this.dbId,
+    this.modifiedAt,
+    this.artworkBytes,
   });
 
-  /// Stable key: `file:<relativePath>` or `music:<persistentId>`.
   final String id;
-
-  /// Playable URI (`file://...` or `ipod-library://...`).
-  final String uri;
   final String title;
-  final String? artist;
-  final String? album;
+  final String artist;
+  final String album;
   final Duration duration;
-  final int sizeBytes;
-  final String format;
-  final AudioTrackSource source;
+  final AudioOrigin origin;
 
-  /// `false` for Apple Music cloud-only or DRM-protected tracks.
+  /// False when an Apple Music item has no assetURL (FairPlay DRM or cloud-only).
   final bool isAvailable;
-  final String? unavailableReason;
+  final String? uri;
+  final String? filePath;
+  final int sizeBytes;
+  final DateTime? modifiedAt;
+  final Uint8List? artworkBytes;
 
-  /// Optional cached artwork file path on disk (for lock-screen `artUri`).
-  final String? artworkPath;
-
-  /// Absolute local file path (for converted/imported files).
-  final String? localPath;
-  final String? musicPersistentId;
-  final DateTime? addedAt;
-  final int? dbId;
-
-  bool get isLocalFile => localPath != null && source != AudioTrackSource.musicLibrary;
-
-  AudioTrack copyWith({String? artworkPath, bool? isAvailable, String? unavailableReason}) {
-    return AudioTrack(
-      id: id,
-      uri: uri,
-      title: title,
-      artist: artist,
-      album: album,
-      duration: duration,
-      sizeBytes: sizeBytes,
-      format: format,
-      source: source,
-      isAvailable: isAvailable ?? this.isAvailable,
-      unavailableReason: unavailableReason ?? this.unavailableReason,
-      artworkPath: artworkPath ?? this.artworkPath,
-      localPath: localPath,
-      musicPersistentId: musicPersistentId,
-      addedAt: addedAt,
-      dbId: dbId,
-    );
+  String? get playableUri {
+    if (!isAvailable) return null;
+    if (filePath != null) return Uri.file(filePath!).toString();
+    return uri;
   }
 }
 
-class MusicGroup {
-  const MusicGroup({
+class MusicPlaylistSummary {
+  const MusicPlaylistSummary({
     required this.id,
-    required this.title,
-    this.subtitle,
-    required this.trackCount,
-    this.representativePersistentId,
+    required this.name,
+    required this.songCount,
+    required this.songIds,
   });
 
   final String id;
-  final String title;
-  final String? subtitle;
-  final int trackCount;
-  final String? representativePersistentId;
+  final String name;
+  final int songCount;
+  final List<String> songIds;
 }

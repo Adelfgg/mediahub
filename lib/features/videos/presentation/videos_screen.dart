@@ -1,483 +1,638 @@
-import 'package:flutter/material.dart';
+import 'dart:typed_data';
+import 'dart:ui' show FontFeature;
+
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:photo_manager/photo_manager.dart';
 import 'package:share_plus/share_plus.dart';
 
-import '../../../core/permissions/permission_service.dart';
-import '../../../core/providers/core_providers.dart';
-import '../../../core/router/app_router.dart';
-import '../../../core/utils/context_ext.dart';
-import '../../../core/utils/haptics.dart';
-import '../../../core/widgets/empty_state.dart';
-import '../../../core/widgets/permission_explainer.dart';
-import '../../../core/widgets/state_views.dart';
-import '../../converter/domain/conversion_source.dart';
-import '../../converter/presentation/conversion_queue_controller.dart';
-import '../../player/domain/player_media.dart';
-import '../data/video_repository.dart';
+import '../../../core/services/permission_service.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/formatters.dart';
+import '../../../core/widgets/empty_state_view.dart';
+import '../../../l10n/generated/app_localizations.dart';
+import '../../converter/presentation/convert_sheet.dart';
+import '../../player/domain/playback_request.dart';
 import '../domain/video_item.dart';
-import '../domain/video_sort.dart';
-import 'videos_controller.dart';
-import 'widgets/video_grid_tile.dart';
-import 'widgets/video_info_sheet.dart';
+import 'videos_provider.dart';
 
-class VideosScreen extends ConsumerStatefulWidget {
+class VideosScreen extends ConsumerWidget {
   const VideosScreen({super.key});
 
   @override
-  ConsumerState<VideosScreen> createState() => _VideosScreenState();
-}
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    final state = ref.watch(videosControllerProvider);
+    final controller = ref.read(videosControllerProvider.notifier);
+    final items = state.visibleVideos;
+    final theme = CupertinoTheme.of(context);
 
-class _VideosScreenState extends ConsumerState<VideosScreen> {
-  bool _searching = false;
-  final _searchController = TextEditingController();
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
+    return CupertinoPageScaffold(
+      backgroundColor: theme.scaffoldBackgroundColor,
+      child: CustomScrollView(
+        physics: const BouncingScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics(),
+        ),
+        slivers: [
+          CupertinoSliverNavigationBar(
+            largeTitle: Text(l10n.navVideos),
+            backgroundColor: theme.barBackgroundColor,
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CupertinoButton(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  onPressed: controller.importFromFiles,
+                  child: const Icon(CupertinoIcons.folder_badge_plus, size: 22),
+                ),
+                CupertinoButton(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  onPressed: () => _showSortSheet(context, controller, state),
+                  child: const Icon(CupertinoIcons.arrow_up_arrow_down, size: 21),
+                ),
+              ],
+            ),
+          ),
+          CupertinoSliverRefreshControl(
+            onRefresh: controller.refresh,
+          ),
+          if (state.access == PhotoLibraryAccess.limited)
+            SliverToBoxAdapter(
+              child: Container(
+                margin: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: AppTheme.groupedSurface(context),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      CupertinoIcons.photo_on_rectangle,
+                      size: 20,
+                      color: theme.primaryColor,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        l10n.limitedAccessBanner,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: AppTheme.secondaryLabel(context),
+                        ),
+                      ),
+                    ),
+                    CupertinoButton(
+                      padding: const EdgeInsets.only(left: 8),
+                      minimumSize: Size.zero,
+                      onPressed: controller.manageLimitedSelection,
+                      child: Text(
+                        l10n.manageSelection,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+              child: CupertinoSearchTextField(
+                placeholder: l10n.searchHint,
+                onChanged: controller.setSearchQuery,
+              ),
+            ),
+          ),
+          if (state.albums.isNotEmpty)
+            SliverToBoxAdapter(
+              child: SizedBox(
+                height: 36,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  itemCount: state.albums.length + 1,
+                  separatorBuilder: (_, __) => const SizedBox(width: 8),
+                  itemBuilder: (context, index) {
+                    if (index == 0) {
+                      return _IosCapsuleFilter(
+                        label: l10n.allAlbums,
+                        selected: state.selectedAlbumId == null,
+                        onTap: () => controller.selectAlbum(null),
+                      );
+                    }
+                    final album = state.albums[index - 1];
+                    return _IosCapsuleFilter(
+                      label: '${album.name} (${album.videoCount})',
+                      selected: state.selectedAlbumId == album.id,
+                      onTap: () => controller.selectAlbum(album.id),
+                    );
+                  },
+                ),
+              ),
+            ),
+          const SliverToBoxAdapter(child: SizedBox(height: 10)),
+          ..._buildBodySlivers(context, ref, state, items),
+          const SliverToBoxAdapter(child: SizedBox(height: 88)),
+        ],
+      ),
+    );
   }
 
-  Future<String?> _ensureFileWithProgress(VideoItem item) async {
-    final repo = ref.read(videoRepositoryProvider);
-    final local = item.isImported || await repo.isLocallyAvailable(item);
-    if (local) {
-      final f = await repo.ensureLocalFile(item);
-      return f?.path;
+  List<Widget> _buildBodySlivers(
+    BuildContext context,
+    WidgetRef ref,
+    VideosState state,
+    List<VideoItem> items,
+  ) {
+    final l10n = AppLocalizations.of(context);
+    if (state.isLoading) {
+      return const [
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: Center(child: CupertinoActivityIndicator(radius: 14)),
+        ),
+      ];
+    }
+    if (state.access == PhotoLibraryAccess.denied && items.isEmpty) {
+      return [
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: EmptyStateView(
+            icon: CupertinoIcons.photo_on_rectangle,
+            title: l10n.permissionPhotosTitle,
+            body: l10n.permissionPhotosBody,
+            actionLabel: l10n.openSettings,
+            onAction: PermissionService.openIosAppSettings,
+            secondaryLabel: l10n.importFromFiles,
+            onSecondary:
+                ref.read(videosControllerProvider.notifier).importFromFiles,
+          ),
+        ),
+      ];
+    }
+    if (items.isEmpty) {
+      return [
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: EmptyStateView(
+            icon: CupertinoIcons.film,
+            title: l10n.noVideosTitle,
+            body: l10n.noVideosBody,
+            actionLabel: l10n.importFromFiles,
+            onAction:
+                ref.read(videosControllerProvider.notifier).importFromFiles,
+          ),
+        ),
+      ];
     }
 
-    if (!mounted) return null;
-    final progressNotifier = ValueNotifier<double>(0);
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        title: Text(ctx.l10n.icloudDownloadTitle),
-        content: ValueListenableBuilder<double>(
-          valueListenable: progressNotifier,
-          builder: (_, value, _) => Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              LinearProgressIndicator(value: value > 0 ? value : null),
-              const SizedBox(height: 12),
-              Text('${(value * 100).round()}%'),
-            ],
+    return [
+      SliverPadding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        sliver: SliverGrid(
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 3,
+            mainAxisSpacing: 8,
+            crossAxisSpacing: 8,
+            childAspectRatio: 0.78,
+          ),
+          delegate: SliverChildBuilderDelegate(
+            (context, index) {
+              final video = items[index];
+              return _IosVideoTile(
+                item: video,
+                onTap: () => _openVideo(context, ref, video),
+                onLongPress: () => _showContextMenu(context, ref, video),
+              );
+            },
+            childCount: items.length,
           ),
         ),
       ),
+    ];
+  }
+
+  Future<void> _showSortSheet(
+    BuildContext context,
+    VideosController controller,
+    VideosState state,
+  ) async {
+    final l10n = AppLocalizations.of(context);
+    HapticFeedback.selectionClick();
+    await showCupertinoModalPopup<void>(
+      context: context,
+      builder: (ctx) => CupertinoActionSheet(
+        title: Text(l10n.navVideos),
+        actions: [
+          for (final entry in [
+            (VideoSortField.date, l10n.sortDate),
+            (VideoSortField.name, l10n.sortName),
+            (VideoSortField.size, l10n.sortSize),
+            (VideoSortField.duration, l10n.sortDuration),
+          ])
+            CupertinoActionSheetAction(
+              onPressed: () {
+                Navigator.pop(ctx);
+                controller.setSort(entry.$1);
+              },
+              child: Text(
+                state.sortField == entry.$1 ? '✓ ${entry.$2}' : entry.$2,
+              ),
+            ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          isDefaultAction: true,
+          onPressed: () => Navigator.pop(ctx),
+          child: Text(l10n.cancel),
+        ),
+      ),
     );
+  }
+
+  Future<String?> _ensureDownloaded(
+    BuildContext context,
+    WidgetRef ref,
+    VideoItem video,
+  ) async {
+    final repo = ref.read(videoRepositoryProvider);
+    if (!video.isIcloudOnly && video.filePath != null) {
+      return video.filePath;
+    }
+
+    final progressNotifier = ValueNotifier<double>(0);
+    if (video.isIcloudOnly && context.mounted) {
+      showCupertinoDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => CupertinoAlertDialog(
+          title: Text(AppLocalizations.of(ctx).icloudDownloading),
+          content: Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: ValueListenableBuilder<double>(
+              valueListenable: progressNotifier,
+              builder: (_, value, __) => Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: SizedBox(
+                      height: 6,
+                      child: Stack(
+                        children: [
+                          Container(
+                            color: CupertinoColors.systemGrey4.resolveFrom(ctx),
+                          ),
+                          FractionallySizedBox(
+                            widthFactor: value.clamp(0.04, 1.0),
+                            child: Container(
+                              color: CupertinoTheme.of(ctx).primaryColor,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    '${(value * 100).round()}%',
+                    style: const TextStyle(
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
 
     try {
-      final file = await repo.ensureLocalFile(
-        item,
+      final file = await repo.resolveLocalFile(
+        video,
         onProgress: (p) => progressNotifier.value = p,
       );
       return file?.path;
     } finally {
       progressNotifier.dispose();
-      if (mounted) Navigator.of(context, rootNavigator: true).pop();
+      if (video.isIcloudOnly && context.mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+      }
     }
   }
 
-  Future<void> _playVideo(VideoItem item) async {
-    final path = await _ensureFileWithProgress(item);
-    if (!mounted) return;
-    if (path == null) {
-      context.showSnack(context.l10n.failedToLoadVideo);
-      return;
-    }
-    context.push(
-      Routes.player,
-      extra: PlayerMedia.localFile(path, title: item.title),
-    );
-  }
-
-  void _convertVideos(List<VideoItem> items) {
-    final sources = items
-        .map(
-          (v) => ConversionSource(
-            id: v.id,
-            title: v.title,
-            localPath: v.localPath,
-            assetEntity: v.assetEntity,
-            duration: v.duration,
-          ),
-        )
-        .toList();
-    ref.read(videosControllerProvider.notifier).clearSelection();
-    context.push(Routes.converter, extra: sources);
-  }
-
-  Future<void> _shareVideo(VideoItem item) async {
-    final path = await _ensureFileWithProgress(item);
-    if (!mounted) return;
-    if (path == null) {
-      context.showSnack(context.l10n.failedToLoadVideo);
-      return;
-    }
-    await SharePlus.instance.share(
-      ShareParams(files: [XFile(path)], subject: item.title),
-    );
-  }
-
-  Future<void> _confirmDeleteImported(VideoItem item) async {
-    final l10n = context.l10n;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(l10n.confirmDeleteTitle),
-        content: Text(l10n.confirmDeleteBody(item.title)),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.delete)),
-        ],
+  Future<void> _openVideo(
+    BuildContext context,
+    WidgetRef ref,
+    VideoItem video,
+  ) async {
+    final path = await _ensureDownloaded(context, ref, video);
+    if (path == null || !context.mounted) return;
+    await context.push(
+      '/player',
+      extra: PlaybackRequest.localFile(
+        filePath: path,
+        title: video.title,
+        mediaKey: video.id,
       ),
     );
-    if (confirmed == true) {
-      await ref.read(videosControllerProvider.notifier).deleteImported(item);
-    }
   }
 
-  void _showVideoMenu(VideoItem item) {
-    Haptics.medium();
-    final l10n = context.l10n;
-    showModalBottomSheet<void>(
+  Future<void> _showContextMenu(
+    BuildContext context,
+    WidgetRef ref,
+    VideoItem video,
+  ) async {
+    HapticFeedback.mediumImpact();
+    final l10n = AppLocalizations.of(context);
+    await showCupertinoModalPopup<void>(
       context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              title: Text(
-                item.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: ctx.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-              ),
-            ),
-            const Divider(height: 1),
-            ListTile(
-              leading: const Icon(Icons.play_arrow_rounded),
-              title: Text(l10n.play),
-              onTap: () {
-                Navigator.pop(ctx);
-                _playVideo(item);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.audiotrack_rounded),
-              title: Text(l10n.convertToAudio),
-              onTap: () {
-                Navigator.pop(ctx);
-                _convertVideos([item]);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.share_rounded),
-              title: Text(l10n.share),
-              onTap: () {
-                Navigator.pop(ctx);
-                _shareVideo(item);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.info_outline_rounded),
-              title: Text(l10n.info),
-              onTap: () {
-                Navigator.pop(ctx);
-                showModalBottomSheet<void>(
-                  context: context,
-                  builder: (_) => VideoInfoSheet(
-                    item: item,
-                    onPlay: () => _playVideo(item),
-                    onConvert: () => _convertVideos([item]),
-                    onShare: () => _shareVideo(item),
+      builder: (ctx) => CupertinoActionSheet(
+        title: Text(video.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        message: Text(
+          '${Formatters.duration(video.duration)} · ${Formatters.bytes(video.sizeBytes)}',
+        ),
+        actions: [
+          CupertinoActionSheetAction(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              final path = await _ensureDownloaded(context, ref, video);
+              if (path == null || !context.mounted) return;
+              await ConvertVideoSheet.show(
+                context,
+                sourcePath: path,
+                sourceName: video.title,
+                totalDuration: video.duration,
+              );
+            },
+            child: Text(l10n.convertToAudio),
+          ),
+          CupertinoActionSheetAction(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              final path = await _ensureDownloaded(context, ref, video);
+              if (path == null) return;
+              await Share.shareXFiles([XFile(path)], text: video.title);
+            },
+            child: Text(l10n.share),
+          ),
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.pop(ctx);
+              showCupertinoDialog<void>(
+                context: context,
+                builder: (dCtx) => CupertinoAlertDialog(
+                  title: Text(video.title),
+                  content: Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '${l10n.sortDuration}: ${Formatters.duration(video.duration)}',
+                        ),
+                        Text(
+                          '${l10n.sortSize}: ${Formatters.bytes(video.sizeBytes)}',
+                        ),
+                        Text(
+                          '${l10n.sortDate}: ${Formatters.shortDate(video.createdAt)}',
+                        ),
+                        if (video.width != null && video.height != null)
+                          Text('Resolution: ${video.width} × ${video.height}'),
+                        Text(
+                          'iCloud Only: ${video.isIcloudOnly ? "Yes" : "No"}',
+                        ),
+                      ],
+                    ),
                   ),
-                );
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.checklist_rounded),
-              title: Text(l10n.select),
-              onTap: () {
-                Navigator.pop(ctx);
-                ref.read(videosControllerProvider.notifier).toggleSelection(item.id);
-              },
-            ),
-            if (item.isImported)
-              ListTile(
-                leading: Icon(Icons.delete_outline_rounded, color: ctx.colors.error),
-                title: Text(l10n.delete, style: TextStyle(color: ctx.colors.error)),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _confirmDeleteImported(item);
-                },
-              ),
-          ],
+                  actions: [
+                    CupertinoDialogAction(
+                      isDefaultAction: true,
+                      onPressed: () => Navigator.pop(dCtx),
+                      child: Text(l10n.close),
+                    ),
+                  ],
+                ),
+              );
+            },
+            child: Text(l10n.info),
+          ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          isDefaultAction: true,
+          onPressed: () => Navigator.pop(ctx),
+          child: Text(l10n.cancel),
         ),
       ),
     );
   }
+}
 
-  Future<void> _importFromFiles() async {
-    final l10n = context.l10n;
-    try {
-      final count = await ref.read(videosControllerProvider.notifier).importFromFiles();
-      if (mounted && count > 0) {
-        context.showSnack(l10n.importedVideosCount(count));
-      }
-    } catch (e) {
-      if (mounted) context.showSnack(l10n.importFailed);
-    }
+class _IosCapsuleFilter extends StatelessWidget {
+  const _IosCapsuleFilter({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = CupertinoTheme.of(context).primaryColor;
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+        decoration: BoxDecoration(
+          color: selected ? primary : AppTheme.tertiaryFill(context),
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Center(
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: selected ? CupertinoColors.white : AppTheme.label(context),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _IosVideoTile extends StatelessWidget {
+  const _IosVideoTile({
+    required this.item,
+    required this.onTap,
+    required this.onLongPress,
+  });
+
+  final VideoItem item;
+  final VoidCallback onTap;
+  final VoidCallback onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      onLongPress: onLongPress,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  _VideoThumb(asset: item.asset),
+                  if (item.isIcloudOnly)
+                    Positioned(
+                      top: 6,
+                      right: 6,
+                      child: Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: CupertinoColors.black.withValues(alpha: 0.68),
+                          borderRadius: BorderRadius.circular(7),
+                        ),
+                        child: const Icon(
+                          CupertinoIcons.icloud_and_arrow_down,
+                          size: 14,
+                          color: CupertinoColors.white,
+                        ),
+                      ),
+                    ),
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: 30,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            CupertinoColors.black.withValues(alpha: 0.0),
+                            CupertinoColors.black.withValues(alpha: 0.72),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    bottom: 5,
+                    right: 6,
+                    child: Text(
+                      Formatters.duration(item.duration),
+                      style: const TextStyle(
+                        color: CupertinoColors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            item.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              color: AppTheme.label(context),
+            ),
+          ),
+          Text(
+            Formatters.bytes(item.sizeBytes),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11,
+              color: AppTheme.secondaryLabel(context),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _VideoThumb extends StatefulWidget {
+  const _VideoThumb({required this.asset});
+
+  final AssetEntity? asset;
+
+  @override
+  State<_VideoThumb> createState() => _VideoThumbState();
+}
+
+class _VideoThumbState extends State<_VideoThumb> {
+  Future<Uint8List?>? _thumbFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _thumbFuture = widget.asset?.thumbnailDataWithSize(
+      const ThumbnailSize(320, 320),
+      quality: 80,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final state = ref.watch(videosControllerProvider);
-    final controller = ref.read(videosControllerProvider.notifier);
-    controller.setLabels(allLabel: l10n.allVideos, importedLabel: l10n.importedVideos);
-
-    final activeQueueCount = ref.watch(
-      conversionQueueControllerProvider.select((s) => s.activeCount),
-    );
-    final filtered = state.filteredVideos;
-
-    return Scaffold(
-      appBar: state.isSelectionMode
-          ? AppBar(
-              leading: IconButton(
-                icon: const Icon(Icons.close_rounded),
-                onPressed: controller.clearSelection,
-              ),
-              title: Text(l10n.selectedCount(state.selectedIds.length)),
-              actions: [
-                FilledButton.icon(
-                  onPressed: () {
-                    final selected =
-                        state.videos.where((v) => state.selectedIds.contains(v.id)).toList();
-                    if (selected.isNotEmpty) _convertVideos(selected);
-                  },
-                  icon: const Icon(Icons.audiotrack_rounded, size: 18),
-                  label: Text(l10n.batchConvert(state.selectedIds.length)),
-                ),
-                const SizedBox(width: 8),
-              ],
-            )
-          : AppBar(
-              title: _searching
-                  ? TextField(
-                      controller: _searchController,
-                      autofocus: true,
-                      decoration: InputDecoration(
-                        hintText: l10n.search,
-                        border: InputBorder.none,
-                        filled: false,
-                      ),
-                      onChanged: controller.setSearchQuery,
-                    )
-                  : Text(l10n.navVideos),
-              actions: [
-                IconButton(
-                  tooltip: l10n.search,
-                  icon: Icon(_searching ? Icons.close_rounded : Icons.search_rounded),
-                  onPressed: () {
-                    setState(() => _searching = !_searching);
-                    if (!_searching) {
-                      _searchController.clear();
-                      controller.setSearchQuery('');
-                    }
-                  },
-                ),
-                PopupMenuButton<VideoSortField>(
-                  tooltip: l10n.sortDate,
-                  icon: const Icon(Icons.sort_rounded),
-                  onSelected: (field) {
-                    final current = state.sort;
-                    controller.setSort(
-                      field == current.field
-                          ? current.copyWith(ascending: !current.ascending)
-                          : VideoSortOption(field: field, ascending: field == VideoSortField.name),
-                    );
-                  },
-                  itemBuilder: (_) => [
-                    _sortItem(VideoSortField.date, l10n.sortDate, state.sort),
-                    _sortItem(VideoSortField.name, l10n.sortName, state.sort),
-                    _sortItem(VideoSortField.size, l10n.sortSize, state.sort),
-                    _sortItem(VideoSortField.duration, l10n.sortDuration, state.sort),
-                  ],
-                ),
-                IconButton(
-                  tooltip: l10n.importFromFiles,
-                  icon: const Icon(Icons.add_to_photos_outlined),
-                  onPressed: _importFromFiles,
-                ),
-                IconButton(
-                  tooltip: l10n.conversionQueue,
-                  icon: Badge(
-                    isLabelVisible: activeQueueCount > 0,
-                    label: Text('$activeQueueCount'),
-                    child: const Icon(Icons.queue_music_rounded),
-                  ),
-                  onPressed: () => context.push(Routes.conversionQueue),
-                ),
-              ],
-            ),
-      body: _buildBody(context, state, filtered, controller),
-    );
-  }
-
-  PopupMenuItem<VideoSortField> _sortItem(
-    VideoSortField field,
-    String label,
-    VideoSortOption current,
-  ) {
-    final selected = current.field == field;
-    return PopupMenuItem(
-      value: field,
-      child: Row(
-        children: [
-          Icon(
-            selected
-                ? (current.ascending ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded)
-                : Icons.circle_outlined,
-            size: 16,
+    if (_thumbFuture == null) {
+      return Container(
+        color: AppTheme.groupedSurface(context),
+        child: Center(
+          child: Icon(
+            CupertinoIcons.film,
+            size: 28,
+            color: AppTheme.secondaryLabel(context),
           ),
-          const SizedBox(width: 10),
-          Text(label),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildBody(
-    BuildContext context,
-    VideosState state,
-    List<VideoItem> filtered,
-    VideosController controller,
-  ) {
-    final l10n = context.l10n;
-    if (!state.hasPhotosAccess && state.videos.isEmpty) {
-      return PermissionExplainer(
-        icon: Icons.video_library_rounded,
-        title: l10n.photosPermissionTitle,
-        message: l10n.photosPermissionMessage,
-        state: state.permission,
-        onRequest: controller.requestPermission,
-        onOpenSettings: () => ref.read(permissionServiceProvider).openSettings(),
+        ),
       );
     }
-
-    if (state.error != null && state.videos.isEmpty) {
-      return ErrorView(error: state.error!, onRetry: controller.loadLibrary);
-    }
-
-    return RefreshIndicator(
-      onRefresh: controller.loadLibrary,
-      child: CustomScrollView(
-        slivers: [
-          if (state.permission == AppPermissionState.limited)
-            SliverToBoxAdapter(
-              child: Container(
-                margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                decoration: BoxDecoration(
-                  color: context.colors.secondaryContainer,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.photo_library_outlined,
-                        color: context.colors.onSecondaryContainer, size: 20),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        l10n.limitedAccessBanner,
-                        style: context.textTheme.bodySmall?.copyWith(
-                          color: context.colors.onSecondaryContainer,
-                        ),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: controller.changeLimitedSelection,
-                      child: Text(l10n.changeSelection),
-                    ),
-                  ],
-                ),
+    return FutureBuilder<Uint8List?>(
+      future: _thumbFuture,
+      builder: (context, snapshot) {
+        final bytes = snapshot.data;
+        if (bytes == null) {
+          return Container(
+            color: AppTheme.groupedSurface(context),
+            child: Center(
+              child: Icon(
+                CupertinoIcons.film,
+                size: 26,
+                color: AppTheme.secondaryLabel(context),
               ),
             ),
-          if (state.albums.length > 1)
-            SliverToBoxAdapter(
-              child: SizedBox(
-                height: 48,
-                child: ListView.separated(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                  scrollDirection: Axis.horizontal,
-                  itemCount: state.albums.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 8),
-                  itemBuilder: (_, i) {
-                    final album = state.albums[i];
-                    final selected = album.id == state.selectedAlbumId;
-                    return ChoiceChip(
-                      label: Text('${album.name} (${album.videoCount})'),
-                      selected: selected,
-                      onSelected: (_) {
-                        Haptics.selection();
-                        controller.selectAlbum(album.id);
-                      },
-                    );
-                  },
-                ),
-              ),
-            ),
-          if (state.loading && state.videos.isEmpty)
-            const SliverFillRemaining(child: LoadingView())
-          else if (filtered.isEmpty)
-            SliverFillRemaining(
-              child: EmptyState(
-                icon: Icons.videocam_off_outlined,
-                title: l10n.noVideosTitle,
-                message: l10n.noVideosMessage,
-                actionLabel: l10n.importFromFiles,
-                onAction: _importFromFiles,
-              ),
-            )
-          else
-            SliverPadding(
-              padding: const EdgeInsets.all(12),
-              sliver: SliverGrid(
-                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                  maxCrossAxisExtent: 220,
-                  mainAxisSpacing: 10,
-                  crossAxisSpacing: 10,
-                  childAspectRatio: 0.9,
-                ),
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) {
-                    final item = filtered[index];
-                    final selected = state.selectedIds.contains(item.id);
-                    return VideoGridTile(
-                      item: item,
-                      selected: selected,
-                      selectionMode: state.isSelectionMode,
-                      onTap: () {
-                        if (state.isSelectionMode) {
-                          Haptics.selection();
-                          controller.toggleSelection(item.id);
-                        } else {
-                          _playVideo(item);
-                        }
-                      },
-                      onLongPress: () => _showVideoMenu(item),
-                      onMenuTap: () => _showVideoMenu(item),
-                    );
-                  },
-                  childCount: filtered.length,
-                ),
-              ),
-            ),
-        ],
-      ),
+          );
+        }
+        return Image.memory(bytes, fit: BoxFit.cover);
+      },
     );
   }
 }

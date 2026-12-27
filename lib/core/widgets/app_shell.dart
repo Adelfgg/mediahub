@@ -1,122 +1,125 @@
-import 'dart:async';
-import 'dart:io';
+import 'dart:ui';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../features/audio/data/audio_library_repository.dart';
-import '../../features/audio/presentation/widgets/mini_player.dart';
-import '../../features/player/domain/player_media.dart';
-import '../../features/streams/data/m3u_repository.dart';
-import '../logging/app_logger.dart';
-import '../router/app_router.dart';
-import '../services/incoming_files_service.dart';
-import '../utils/context_ext.dart';
-import '../utils/file_utils.dart';
-import '../utils/haptics.dart';
+import '../../features/audio/presentation/full_audio_player_screen.dart';
+import '../../features/converter/presentation/converter_queue_provider.dart';
+import '../../l10n/generated/app_localizations.dart';
+import '../theme/app_theme.dart';
 
-/// Root scaffold: tab content + mini player + bottom navigation.
-/// Also routes files received through "Open in MediaHub".
-class AppShell extends ConsumerStatefulWidget {
+class AppShell extends ConsumerWidget {
   const AppShell({super.key, required this.navigationShell});
 
   final StatefulNavigationShell navigationShell;
 
   @override
-  ConsumerState<AppShell> createState() => _AppShellState();
-}
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    final queue = ref.watch(converterQueueProvider);
+    final activeJobCount = queue.where((j) => j.isActive).length;
+    final theme = CupertinoTheme.of(context);
 
-class _AppShellState extends ConsumerState<AppShell> {
-  StreamSubscription<List<IncomingFile>>? _incomingSub;
-
-  @override
-  void initState() {
-    super.initState();
-    final service = ref.read(incomingFilesServiceProvider);
-    _incomingSub = service.stream.listen(_handleIncoming);
-    WidgetsBinding.instance.addPostFrameCallback((_) => service.flushPending());
-  }
-
-  @override
-  void dispose() {
-    _incomingSub?.cancel();
-    super.dispose();
-  }
-
-  Future<void> _handleIncoming(List<IncomingFile> files) async {
-    final l10n = context.l10n;
-    final router = ref.read(appRouterProvider);
-    try {
-      final audio = files.where((f) => f.kind == IncomingFileKind.audio).map((f) => f.path).toList();
-      if (audio.isNotEmpty) {
-        final count = await ref.read(audioLibraryRepositoryProvider).importFiles(audio);
-        if (mounted) context.showSnack(l10n.importedAudioCount(count));
-        router.go(Routes.audio);
-      }
-
-      for (final file in files.where((f) => f.kind == IncomingFileKind.playlist)) {
-        final id = await ref.read(m3uRepositoryProvider).importFromFile(file.path);
-        router.go(Routes.m3uPlaylist(id));
-      }
-
-      final videos = files.where((f) => f.kind == IncomingFileKind.video).toList();
-      for (final file in videos) {
-        final stored = await FileUtils.moveInto(File(file.path), FileUtils.importedVideosDir);
-        if (identical(file, videos.last)) {
-          router.push(Routes.player, extra: PlayerMedia.localFile(stored.path));
-        }
-      }
-
-      final unsupported = files.where(
-        (f) => f.kind == IncomingFileKind.unknown || f.kind == IncomingFileKind.subtitle,
-      );
-      if (unsupported.isNotEmpty && mounted) context.showSnack(l10n.unsupportedFile);
-    } catch (e, st) {
-      AppLogger.e('Failed to handle incoming files', e, st);
-      if (mounted) context.showSnack(l10n.importFailed);
-    }
-  }
-
-  void _onTap(int index) {
-    Haptics.selection();
-    widget.navigationShell.goBranch(
-      index,
-      initialLocation: index == widget.navigationShell.currentIndex,
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    return Scaffold(
-      body: widget.navigationShell,
-      bottomNavigationBar: Column(
-        mainAxisSize: MainAxisSize.min,
+    return CupertinoPageScaffold(
+      backgroundColor: theme.scaffoldBackgroundColor,
+      child: Column(
         children: [
-          const MiniPlayer(),
-          NavigationBar(
-            selectedIndex: widget.navigationShell.currentIndex,
-            onDestinationSelected: _onTap,
-            destinations: [
-              NavigationDestination(
-                icon: const Icon(Icons.video_library_outlined),
-                selectedIcon: const Icon(Icons.video_library_rounded),
+          if (activeJobCount > 0)
+            ClipRect(
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: theme.barBackgroundColor,
+                    border: Border(
+                      bottom: BorderSide(
+                        color: AppTheme.separator(context),
+                        width: 0.5,
+                      ),
+                    ),
+                  ),
+                  child: SafeArea(
+                    bottom: false,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 8,
+                      ),
+                      child: Row(
+                        children: [
+                          const CupertinoActivityIndicator(radius: 8),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              '${l10n.conversionQueue}: $activeJobCount',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                                color: AppTheme.label(context),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          Expanded(
+            child: Stack(
+              children: [
+                Positioned.fill(child: navigationShell),
+                const Positioned(
+                  left: 12,
+                  right: 12,
+                  bottom: 8,
+                  child: AudioMiniPlayerBar(),
+                ),
+              ],
+            ),
+          ),
+          CupertinoTabBar(
+            currentIndex: navigationShell.currentIndex,
+            backgroundColor: theme.barBackgroundColor,
+            activeColor: theme.primaryColor,
+            inactiveColor: CupertinoColors.inactiveGray,
+            iconSize: 25,
+            border: Border(
+              top: BorderSide(
+                color: AppTheme.separator(context),
+                width: 0.5,
+              ),
+            ),
+            onTap: (index) {
+              HapticFeedback.selectionClick();
+              navigationShell.goBranch(
+                index,
+                initialLocation: index == navigationShell.currentIndex,
+              );
+            },
+            items: [
+              BottomNavigationBarItem(
+                icon: const Icon(CupertinoIcons.play_rectangle),
+                activeIcon: const Icon(CupertinoIcons.play_rectangle_fill),
                 label: l10n.navVideos,
               ),
-              NavigationDestination(
-                icon: const Icon(Icons.library_music_outlined),
-                selectedIcon: const Icon(Icons.library_music_rounded),
+              BottomNavigationBarItem(
+                icon: const Icon(CupertinoIcons.music_albums),
+                activeIcon: const Icon(CupertinoIcons.music_albums_fill),
                 label: l10n.navAudio,
               ),
-              NavigationDestination(
-                icon: const Icon(Icons.live_tv_outlined),
-                selectedIcon: const Icon(Icons.live_tv_rounded),
+              BottomNavigationBarItem(
+                icon: const Icon(CupertinoIcons.antenna_radiowaves_left_right),
+                activeIcon:
+                    const Icon(CupertinoIcons.antenna_radiowaves_left_right),
                 label: l10n.navStreams,
               ),
-              NavigationDestination(
-                icon: const Icon(Icons.settings_outlined),
-                selectedIcon: const Icon(Icons.settings_rounded),
+              BottomNavigationBarItem(
+                icon: const Icon(CupertinoIcons.gear),
+                activeIcon: const Icon(CupertinoIcons.gear_solid),
                 label: l10n.navSettings,
               ),
             ],

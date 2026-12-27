@@ -1,6 +1,23 @@
 import 'package:photo_manager/photo_manager.dart';
 
-/// Unified representation of a video from either iPhone Photos or Files import.
+enum VideoSource { photos, importedFile }
+
+enum VideoSortField { date, name, size, duration }
+
+class VideoAlbum {
+  const VideoAlbum({
+    required this.id,
+    required this.name,
+    required this.videoCount,
+    this.pathEntity,
+  });
+
+  final String id;
+  final String name;
+  final int videoCount;
+  final AssetPathEntity? pathEntity;
+}
+
 class VideoItem {
   const VideoItem({
     required this.id,
@@ -8,12 +25,12 @@ class VideoItem {
     required this.duration,
     required this.sizeBytes,
     required this.createdAt,
-    required this.width,
-    required this.height,
-    required this.isImported,
-    this.localPath,
-    this.assetEntity,
-    this.isInCloud,
+    required this.source,
+    required this.isIcloudOnly,
+    this.asset,
+    this.filePath,
+    this.width,
+    this.height,
   });
 
   final String id;
@@ -21,21 +38,17 @@ class VideoItem {
   final Duration duration;
   final int sizeBytes;
   final DateTime createdAt;
-  final int width;
-  final int height;
-  final bool isImported;
-  final String? localPath;
-  final AssetEntity? assetEntity;
-
-  /// `null` while availability has not yet been probed.
-  final bool? isInCloud;
-
-  String get resolutionLabel => width > 0 && height > 0 ? '$width×$height' : '';
+  final VideoSource source;
+  final bool isIcloudOnly;
+  final AssetEntity? asset;
+  final String? filePath;
+  final int? width;
+  final int? height;
 
   VideoItem copyWith({
+    bool? isIcloudOnly,
+    String? filePath,
     int? sizeBytes,
-    String? localPath,
-    bool? isInCloud,
   }) {
     return VideoItem(
       id: id,
@@ -43,12 +56,12 @@ class VideoItem {
       duration: duration,
       sizeBytes: sizeBytes ?? this.sizeBytes,
       createdAt: createdAt,
+      source: source,
+      isIcloudOnly: isIcloudOnly ?? this.isIcloudOnly,
+      asset: asset,
+      filePath: filePath ?? this.filePath,
       width: width,
       height: height,
-      isImported: isImported,
-      localPath: localPath ?? this.localPath,
-      assetEntity: assetEntity,
-      isInCloud: isInCloud ?? this.isInCloud,
     );
   }
 }

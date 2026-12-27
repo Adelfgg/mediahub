@@ -1,21 +1,16 @@
-import 'package:flutter/material.dart';
+import 'package:collection/collection.dart';
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
+import 'package:share_plus/share_plus.dart';
 
-import '../../../core/providers/core_providers.dart';
-import '../../../core/router/app_router.dart';
-import '../../../core/utils/context_ext.dart';
+import '../../../core/services/permission_service.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
-import '../../../core/utils/haptics.dart';
-import '../../../core/widgets/empty_state.dart';
-import '../../../core/widgets/permission_explainer.dart';
-import '../../../core/widgets/state_views.dart';
-import '../data/audio_handler.dart';
-import '../data/audio_library_repository.dart';
-import '../data/music_library_service.dart';
-import '../domain/audio_sort.dart';
+import '../../../core/widgets/empty_state_view.dart';
+import '../../../l10n/generated/app_localizations.dart';
 import '../domain/audio_track.dart';
-import 'audio_controller.dart';
+import 'audio_providers.dart';
 
 class AudioScreen extends ConsumerStatefulWidget {
   const AudioScreen({super.key});
@@ -24,742 +19,561 @@ class AudioScreen extends ConsumerStatefulWidget {
   ConsumerState<AudioScreen> createState() => _AudioScreenState();
 }
 
-class _AudioScreenState extends ConsumerState<AudioScreen> with SingleTickerProviderStateMixin {
-  late final TabController _tabController;
-  final _searchController = TextEditingController();
-  bool _searching = false;
+class _AudioScreenState extends ConsumerState<AudioScreen> {
+  int _sourceIndex = 0; // 0 = My Audio, 1 = Music Library
+  int _musicBrowseTab = 0; // 0 = Songs, 1 = Albums, 2 = Artists, 3 = Playlists
   String _searchQuery = '';
-  AudioSortOption _sort = const AudioSortOption();
-  AudioTrackSource? _sourceFilter;
+  AudioSortField _sortField = AudioSortField.date;
+  String? _expandedGroupKey;
 
   @override
-  void initState() {
-    super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final theme = CupertinoTheme.of(context);
+
+    return CupertinoPageScaffold(
+      backgroundColor: CupertinoColors.systemGroupedBackground.resolveFrom(context),
+      child: CustomScrollView(
+        physics: const BouncingScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics(),
+        ),
+        slivers: [
+          CupertinoSliverNavigationBar(
+            largeTitle: Text(l10n.navAudio),
+            backgroundColor: theme.barBackgroundColor,
+            trailing: _sourceIndex == 0
+                ? Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      CupertinoButton(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        onPressed: () async {
+                          await ref
+                              .read(audioLibraryRepositoryProvider)
+                              .importAudioFiles();
+                          ref.invalidate(myAudioFilesProvider);
+                        },
+                        child: const Icon(
+                          CupertinoIcons.folder_badge_plus,
+                          size: 22,
+                        ),
+                      ),
+                      CupertinoButton(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        onPressed: () => _showSortSheet(context),
+                        child: const Icon(
+                          CupertinoIcons.arrow_up_arrow_down,
+                          size: 21,
+                        ),
+                      ),
+                    ],
+                  )
+                : null,
+          ),
+          CupertinoSliverRefreshControl(
+            onRefresh: () async {
+              if (_sourceIndex == 0) {
+                ref.invalidate(myAudioFilesProvider);
+              } else {
+                ref.invalidate(musicLibraryProvider);
+              }
+            },
+          ),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+              child: CupertinoSlidingSegmentedControl<int>(
+                groupValue: _sourceIndex,
+                children: {
+                  0: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    child: Text(l10n.myAudioTab),
+                  ),
+                  1: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    child: Text(l10n.musicLibraryTab),
+                  ),
+                },
+                onValueChanged: (sel) {
+                  if (sel != null) {
+                    HapticFeedback.selectionClick();
+                    setState(() {
+                      _sourceIndex = sel;
+                      _expandedGroupKey = null;
+                    });
+                  }
+                },
+              ),
+            ),
+          ),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+              child: CupertinoSearchTextField(
+                placeholder: l10n.searchHint,
+                onChanged: (v) => setState(() => _searchQuery = v),
+              ),
+            ),
+          ),
+          if (_sourceIndex == 1)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: CupertinoSlidingSegmentedControl<int>(
+                  groupValue: _musicBrowseTab,
+                  children: {
+                    0: Text(l10n.songsTab, style: const TextStyle(fontSize: 13)),
+                    1: Text(l10n.albumsTab, style: const TextStyle(fontSize: 13)),
+                    2: Text(l10n.artistsTab, style: const TextStyle(fontSize: 13)),
+                    3: Text(
+                      l10n.playlistsTab,
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                  },
+                  onValueChanged: (v) {
+                    if (v != null) {
+                      HapticFeedback.selectionClick();
+                      setState(() {
+                        _musicBrowseTab = v;
+                        _expandedGroupKey = null;
+                      });
+                    }
+                  },
+                ),
+              ),
+            ),
+          ...(_sourceIndex == 0
+              ? _buildMyAudioSlivers(context)
+              : _buildMusicLibrarySlivers(context)),
+          const SliverToBoxAdapter(child: SizedBox(height: 92)),
+        ],
+      ),
+    );
   }
 
-  @override
-  void dispose() {
-    _tabController.dispose();
-    _searchController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _importAudio() async {
-    final l10n = context.l10n;
-    try {
-      final count = await ref.read(audioLibraryRepositoryProvider).pickAndImport();
-      if (mounted && count > 0) context.showSnack(l10n.importedAudioCount(count));
-    } catch (_) {
-      if (mounted) context.showSnack(l10n.importFailed);
-    }
-  }
-
-  Future<void> _createPlaylist() async {
-    final l10n = context.l10n;
-    final ctrl = TextEditingController();
-    final name = await showDialog<String>(
+  Future<void> _showSortSheet(BuildContext context) async {
+    final l10n = AppLocalizations.of(context);
+    await showCupertinoModalPopup<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(l10n.newPlaylist),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          decoration: InputDecoration(labelText: l10n.playlistName),
+      builder: (ctx) => CupertinoActionSheet(
+        title: Text(l10n.myAudioTab),
+        actions: [
+          for (final entry in [
+            (AudioSortField.date, l10n.sortDate),
+            (AudioSortField.title, l10n.sortName),
+            (AudioSortField.size, l10n.sortSize),
+          ])
+            CupertinoActionSheetAction(
+              onPressed: () {
+                Navigator.pop(ctx);
+                setState(() => _sortField = entry.$1);
+              },
+              child: Text(
+                _sortField == entry.$1 ? '✓ ${entry.$2}' : entry.$2,
+              ),
+            ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          isDefaultAction: true,
+          onPressed: () => Navigator.pop(ctx),
+          child: Text(l10n.cancel),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildMyAudioSlivers(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final asyncTracks = ref.watch(myAudioFilesProvider);
+
+    return asyncTracks.when(
+      loading: () => const [
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: Center(child: CupertinoActivityIndicator(radius: 14)),
+        ),
+      ],
+      error: (err, _) => [
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: EmptyStateView(
+            icon: CupertinoIcons.exclamationmark_triangle,
+            title: l10n.navAudio,
+            body: err.toString(),
+            actionLabel: l10n.retry,
+            onAction: () => ref.invalidate(myAudioFilesProvider),
+          ),
+        ),
+      ],
+      data: (tracks) {
+        final q = _searchQuery.trim().toLowerCase();
+        final filtered = q.isEmpty
+            ? List<AudioTrack>.from(tracks)
+            : tracks
+                .where((t) => t.title.toLowerCase().contains(q))
+                .toList();
+
+        filtered.sort((a, b) => switch (_sortField) {
+              AudioSortField.date => (b.modifiedAt ?? DateTime(1970))
+                  .compareTo(a.modifiedAt ?? DateTime(1970)),
+              AudioSortField.title =>
+                a.title.toLowerCase().compareTo(b.title.toLowerCase()),
+              AudioSortField.size => b.sizeBytes.compareTo(a.sizeBytes),
+            });
+
+        if (filtered.isEmpty) {
+          return [
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: EmptyStateView(
+                icon: CupertinoIcons.music_note_2,
+                title: l10n.noAudioTitle,
+                body: l10n.noAudioBody,
+                actionLabel: l10n.importFromFiles,
+                onAction: () async {
+                  await ref
+                      .read(audioLibraryRepositoryProvider)
+                      .importAudioFiles();
+                  ref.invalidate(myAudioFilesProvider);
+                },
+              ),
+            ),
+          ];
+        }
+
+        return [
+          SliverToBoxAdapter(
+            child: CupertinoListSection.insetGrouped(
+              children: [
+                for (var i = 0; i < filtered.length; i++)
+                  CupertinoListTile.notched(
+                    leadingSize: 40,
+                    leading: Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: CupertinoTheme.of(context)
+                            .primaryColor
+                            .withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(
+                        CupertinoIcons.music_note,
+                        size: 20,
+                        color: CupertinoTheme.of(context).primaryColor,
+                      ),
+                    ),
+                    title: Text(
+                      filtered[i].title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text(
+                      '${filtered[i].album} · ${Formatters.bytes(filtered[i].sizeBytes)}',
+                    ),
+                    onTap: () => ref
+                        .read(audioHandlerProvider)
+                        .playTracks(filtered, initialIndex: i),
+                    trailing: CupertinoButton(
+                      padding: EdgeInsets.zero,
+                      onPressed: () =>
+                          _showFileActionSheet(context, filtered[i]),
+                      child: Icon(
+                        CupertinoIcons.ellipsis,
+                        color: AppTheme.secondaryLabel(context),
+                        size: 20,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ];
+      },
+    );
+  }
+
+  Future<void> _showFileActionSheet(
+    BuildContext context,
+    AudioTrack track,
+  ) async {
+    final path = track.filePath;
+    if (path == null) return;
+    final repo = ref.read(audioLibraryRepositoryProvider);
+    final l10n = AppLocalizations.of(context);
+    HapticFeedback.selectionClick();
+
+    await showCupertinoModalPopup<void>(
+      context: context,
+      builder: (ctx) => CupertinoActionSheet(
+        title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        actions: [
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _showRenameDialog(context, track);
+            },
+            child: Text(l10n.rename),
+          ),
+          CupertinoActionSheetAction(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await Share.shareXFiles([XFile(path)], text: track.title);
+            },
+            child: Text(l10n.share),
+          ),
+          CupertinoActionSheetAction(
+            isDestructiveAction: true,
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await repo.deleteAudioFile(path);
+              ref.invalidate(myAudioFilesProvider);
+            },
+            child: Text(l10n.delete),
+          ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          isDefaultAction: true,
+          onPressed: () => Navigator.pop(ctx),
+          child: Text(l10n.cancel),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showRenameDialog(BuildContext context, AudioTrack track) async {
+    final path = track.filePath;
+    if (path == null) return;
+    final l10n = AppLocalizations.of(context);
+    final controller = TextEditingController(text: track.title);
+    final newName = await showCupertinoDialog<String>(
+      context: context,
+      builder: (ctx) => CupertinoAlertDialog(
+        title: Text(l10n.rename),
+        content: Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: CupertinoTextField(
+            controller: controller,
+            autofocus: true,
+          ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.cancel)),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+          CupertinoDialogAction(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(l10n.cancel),
+          ),
+          CupertinoDialogAction(
+            isDefaultAction: true,
+            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
             child: Text(l10n.save),
           ),
         ],
       ),
     );
-    ctrl.dispose();
-    if (name != null && name.isNotEmpty) {
-      await ref.read(audioLibraryRepositoryProvider).createPlaylist(name);
+    controller.dispose();
+    if (newName != null && newName.isNotEmpty) {
+      await ref
+          .read(audioLibraryRepositoryProvider)
+          .renameAudioFile(path, newName);
+      ref.invalidate(myAudioFilesProvider);
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    return Scaffold(
-      appBar: AppBar(
-        title: _searching
-            ? TextField(
-                controller: _searchController,
-                autofocus: true,
-                decoration: InputDecoration(
-                  hintText: l10n.search,
-                  border: InputBorder.none,
-                  filled: false,
-                ),
-                onChanged: (v) => setState(() => _searchQuery = v),
-              )
-            : Text(l10n.navAudio),
-        actions: [
-          IconButton(
-            tooltip: l10n.search,
-            icon: Icon(_searching ? Icons.close_rounded : Icons.search_rounded),
-            onPressed: () {
-              setState(() {
-                _searching = !_searching;
-                if (!_searching) {
-                  _searchController.clear();
-                  _searchQuery = '';
-                }
-              });
-            },
-          ),
-          PopupMenuButton<AudioSortField>(
-            icon: const Icon(Icons.sort_rounded),
-            onSelected: (field) {
-              setState(() {
-                _sort = _sort.field == field
-                    ? _sort.copyWith(ascending: !_sort.ascending)
-                    : AudioSortOption(field: field, ascending: field == AudioSortField.title);
-              });
-            },
-            itemBuilder: (_) => [
-              PopupMenuItem(value: AudioSortField.date, child: Text(l10n.sortDate)),
-              PopupMenuItem(value: AudioSortField.title, child: Text(l10n.sortName)),
-              PopupMenuItem(value: AudioSortField.duration, child: Text(l10n.sortDuration)),
-              PopupMenuItem(value: AudioSortField.size, child: Text(l10n.sortSize)),
-            ],
-          ),
-          IconButton(
-            tooltip: l10n.importFromFiles,
-            icon: const Icon(Icons.audio_file_outlined),
-            onPressed: _importAudio,
-          ),
-        ],
-        bottom: TabBar(
-          controller: _tabController,
-          tabs: [
-            Tab(text: l10n.tabMyAudio),
-            Tab(text: l10n.tabMusicLibrary),
-            Tab(text: l10n.tabPlaylists),
-          ],
+  List<Widget> _buildMusicLibrarySlivers(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final asyncMusic = ref.watch(musicLibraryProvider);
+
+    return asyncMusic.when(
+      loading: () => const [
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: Center(child: CupertinoActivityIndicator(radius: 14)),
         ),
-      ),
-      body: TabBarView(
-        controller: _tabController,
-        children: [
-          _MyAudioTab(
-            searchQuery: _searchQuery,
-            sort: _sort,
-            sourceFilter: _sourceFilter,
-            onFilterChanged: (f) => setState(() => _sourceFilter = f),
-            onImport: _importAudio,
-          ),
-          _MusicLibraryTab(searchQuery: _searchQuery),
-          _PlaylistsTab(onCreate: _createPlaylist),
-        ],
-      ),
-    );
-  }
-}
-
-class _MyAudioTab extends ConsumerWidget {
-  const _MyAudioTab({
-    required this.searchQuery,
-    required this.sort,
-    required this.sourceFilter,
-    required this.onFilterChanged,
-    required this.onImport,
-  });
-
-  final String searchQuery;
-  final AudioSortOption sort;
-  final AudioTrackSource? sourceFilter;
-  final ValueChanged<AudioTrackSource?> onFilterChanged;
-  final VoidCallback onImport;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final l10n = context.l10n;
-    final asyncTracks = ref.watch(myAudioLibraryProvider);
-
-    return asyncTracks.when(
-      loading: () => const LoadingView(),
-      error: (e, _) => ErrorView(error: e, onRetry: () => ref.invalidate(myAudioLibraryProvider)),
-      data: (tracks) {
-        final q = searchQuery.trim().toLowerCase();
-        final filtered = tracks.where((t) {
-          if (sourceFilter != null && t.source != sourceFilter) return false;
-          if (q.isEmpty) return true;
-          return t.title.toLowerCase().contains(q) ||
-              (t.artist?.toLowerCase().contains(q) ?? false);
-        }).toList();
-
-        filtered.sort((a, b) {
-          final cmp = switch (sort.field) {
-            AudioSortField.date => (a.addedAt ?? DateTime(0)).compareTo(b.addedAt ?? DateTime(0)),
-            AudioSortField.title => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
-            AudioSortField.duration => a.duration.compareTo(b.duration),
-            AudioSortField.size => a.sizeBytes.compareTo(b.sizeBytes),
-          };
-          return sort.ascending ? cmp : -cmp;
-        });
-
-        return RefreshIndicator(
-          onRefresh: () => ref.read(audioLibraryRepositoryProvider).syncFromDisk(),
-          child: Column(
-            children: [
-              SizedBox(
-                height: 48,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                  children: [
-                    ChoiceChip(
-                      label: Text(l10n.all),
-                      selected: sourceFilter == null,
-                      onSelected: (_) => onFilterChanged(null),
-                    ),
-                    const SizedBox(width: 8),
-                    ChoiceChip(
-                      label: Text(l10n.sourceConverted),
-                      selected: sourceFilter == AudioTrackSource.converted,
-                      onSelected: (_) => onFilterChanged(AudioTrackSource.converted),
-                    ),
-                    const SizedBox(width: 8),
-                    ChoiceChip(
-                      label: Text(l10n.sourceImported),
-                      selected: sourceFilter == AudioTrackSource.imported,
-                      onSelected: (_) => onFilterChanged(AudioTrackSource.imported),
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: filtered.isEmpty
-                    ? EmptyState(
-                        icon: Icons.library_music_outlined,
-                        title: l10n.noAudioTitle,
-                        message: l10n.noAudioMessage,
-                        actionLabel: l10n.importFromFiles,
-                        onAction: onImport,
-                      )
-                    : ListView.builder(
-                        itemCount: filtered.length,
-                        itemBuilder: (_, i) {
-                          final track = filtered[i];
-                          return ListTile(
-                            leading: CircleAvatar(
-                              backgroundColor: context.colors.primaryContainer,
-                              child: Icon(
-                                track.source == AudioTrackSource.converted
-                                    ? Icons.transform_rounded
-                                    : Icons.music_note_rounded,
-                                color: context.colors.onPrimaryContainer,
-                              ),
-                            ),
-                            title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                            subtitle: Text(
-                              [
-                                track.format.toUpperCase(),
-                                if (track.sizeBytes > 0) Formatters.bytes(track.sizeBytes),
-                                if (track.duration > Duration.zero) Formatters.duration(track.duration),
-                              ].join(' • '),
-                            ),
-                            onTap: () async {
-                              await ref
-                                  .read(audioHandlerProvider)
-                                  .playQueue(filtered, initialIndex: i);
-                              if (context.mounted) context.push(Routes.nowPlaying);
-                            },
-                            trailing: IconButton(
-                              icon: const Icon(Icons.more_vert_rounded),
-                              onPressed: () => _showTrackMenu(context, ref, track),
-                            ),
-                          );
-                        },
-                      ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Future<void> _showTrackMenu(BuildContext context, WidgetRef ref, AudioTrack track) async {
-    final l10n = context.l10n;
-    final repo = ref.read(audioLibraryRepositoryProvider);
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w700)),
-            ),
-            const Divider(height: 1),
-            ListTile(
-              leading: const Icon(Icons.playlist_play_rounded),
-              title: Text(l10n.playNext),
-              onTap: () async {
-                Navigator.pop(ctx);
-                await ref.read(audioHandlerProvider).enqueueNext(track);
-                if (context.mounted) context.showSnack(l10n.addedToQueue);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.playlist_add_rounded),
-              title: Text(l10n.addToPlaylist),
-              onTap: () {
-                Navigator.pop(ctx);
-                _pickPlaylistAndAdd(context, ref, track);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.drive_file_rename_outline_rounded),
-              title: Text(l10n.rename),
-              onTap: () async {
-                Navigator.pop(ctx);
-                final c = TextEditingController(text: track.title);
-                final name = await showDialog<String>(
-                  context: context,
-                  builder: (d) => AlertDialog(
-                    title: Text(l10n.renameTitle),
-                    content: TextField(controller: c, autofocus: true,
-                        decoration: InputDecoration(labelText: l10n.newName)),
-                    actions: [
-                      TextButton(onPressed: () => Navigator.pop(d), child: Text(l10n.cancel)),
-                      FilledButton(onPressed: () => Navigator.pop(d, c.text.trim()), child: Text(l10n.save)),
-                    ],
-                  ),
-                );
-                c.dispose();
-                if (name != null && name.isNotEmpty) {
-                  await repo.renameTrack(track, name);
-                }
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.share_rounded),
-              title: Text(l10n.share),
-              onTap: () {
-                Navigator.pop(ctx);
-                repo.shareTrack(track);
-              },
-            ),
-            ListTile(
-              leading: Icon(Icons.delete_outline_rounded, color: ctx.colors.error),
-              title: Text(l10n.delete, style: TextStyle(color: ctx.colors.error)),
-              onTap: () async {
-                Navigator.pop(ctx);
-                final ok = await showDialog<bool>(
-                  context: context,
-                  builder: (d) => AlertDialog(
-                    title: Text(l10n.confirmDeleteTitle),
-                    content: Text(l10n.confirmDeleteBody(track.title)),
-                    actions: [
-                      TextButton(onPressed: () => Navigator.pop(d, false), child: Text(l10n.cancel)),
-                      FilledButton(onPressed: () => Navigator.pop(d, true), child: Text(l10n.delete)),
-                    ],
-                  ),
-                );
-                if (ok == true) await repo.deleteTrack(track);
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-Future<void> _pickPlaylistAndAdd(BuildContext context, WidgetRef ref, AudioTrack track) async {
-  final l10n = context.l10n;
-  final playlists = ref.read(userAudioPlaylistsProvider).value ?? const [];
-  if (playlists.isEmpty) {
-    final c = TextEditingController();
-    final name = await showDialog<String>(
-      context: context,
-      builder: (d) => AlertDialog(
-        title: Text(l10n.newPlaylist),
-        content: TextField(controller: c, autofocus: true, decoration: InputDecoration(labelText: l10n.playlistName)),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(d), child: Text(l10n.cancel)),
-          FilledButton(onPressed: () => Navigator.pop(d, c.text.trim()), child: Text(l10n.save)),
-        ],
-      ),
-    );
-    c.dispose();
-    if (name != null && name.isNotEmpty) {
-      final id = await ref.read(audioLibraryRepositoryProvider).createPlaylist(name);
-      await ref.read(audioLibraryRepositoryProvider).addTrackToPlaylist(id, track);
-      if (context.mounted) context.showSnack(l10n.addedToPlaylist(name));
-    }
-    return;
-  }
-  showModalBottomSheet<void>(
-    context: context,
-    builder: (ctx) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ListTile(title: Text(l10n.addToPlaylist, style: const TextStyle(fontWeight: FontWeight.w700))),
-          for (final pl in playlists)
-            ListTile(
-              leading: const Icon(Icons.queue_music_rounded),
-              title: Text(pl.name),
-              onTap: () async {
-                Navigator.pop(ctx);
-                await ref.read(audioLibraryRepositoryProvider).addTrackToPlaylist(pl.id, track);
-                if (context.mounted) context.showSnack(l10n.addedToPlaylist(pl.name));
-              },
-            ),
-        ],
-      ),
-    ),
-  );
-}
-
-class _MusicLibraryTab extends ConsumerStatefulWidget {
-  const _MusicLibraryTab({required this.searchQuery});
-  final String searchQuery;
-
-  @override
-  ConsumerState<_MusicLibraryTab> createState() => _MusicLibraryTabState();
-}
-
-class _MusicLibraryTabState extends ConsumerState<_MusicLibraryTab> {
-  int _section = 0; // 0: Songs, 1: Albums, 2: Artists, 3: Playlists
-
-  Future<void> _openGroup({
-    required String title,
-    String? albumId,
-    String? artistId,
-    String? playlistId,
-  }) async {
-    final songs = await ref.read(musicLibraryServiceProvider).getSongs(
-          albumId: albumId,
-          artistId: artistId,
-          playlistId: playlistId,
-        );
-    if (!mounted) return;
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.7,
-        maxChildSize: 0.95,
-        builder: (_, ctrl) => Column(
-          children: [
-            ListTile(
-              title: Text(title, style: ctx.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
-              trailing: FilledButton.tonalIcon(
-                onPressed: songs.any((s) => s.isAvailable)
-                    ? () async {
-                        Navigator.pop(ctx);
-                        await ref.read(audioHandlerProvider).playQueue(songs);
-                        if (mounted) context.push(Routes.nowPlaying);
-                      }
-                    : null,
-                icon: const Icon(Icons.play_arrow_rounded),
-                label: Text(ctx.l10n.playAll),
-              ),
-            ),
-            const Divider(height: 1),
-            Expanded(
-              child: ListView.builder(
-                controller: ctrl,
-                itemCount: songs.length,
-                itemBuilder: (_, i) => _MusicSongTile(
-                  song: songs[i],
-                  onTap: () async {
-                    if (!songs[i].isAvailable) {
-                      ctx.showSnack(ctx.l10n.unavailableDrmReason);
-                      return;
-                    }
-                    Navigator.pop(ctx);
-                    await ref.read(audioHandlerProvider).playQueue(songs, initialIndex: i);
-                    if (mounted) context.push(Routes.nowPlaying);
-                  },
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final state = ref.watch(musicLibraryControllerProvider);
-    final controller = ref.read(musicLibraryControllerProvider.notifier);
-
-    if (!state.hasAccess) {
-      return PermissionExplainer(
-        icon: Icons.music_note_rounded,
-        title: l10n.musicPermissionTitle,
-        message: l10n.musicPermissionMessage,
-        state: state.permission,
-        onRequest: controller.requestPermission,
-        onOpenSettings: () => ref.read(permissionServiceProvider).openSettings(),
-      );
-    }
-
-    if (state.loading && state.songs.isEmpty) return const LoadingView();
-    if (state.error != null && state.songs.isEmpty) {
-      return ErrorView(error: state.error!, onRetry: controller.loadAll);
-    }
-
-    final q = widget.searchQuery.trim().toLowerCase();
-
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: SegmentedButton<int>(
-              segments: [
-                ButtonSegment(value: 0, label: Text(l10n.musicSongs)),
-                ButtonSegment(value: 1, label: Text(l10n.musicAlbums)),
-                ButtonSegment(value: 2, label: Text(l10n.musicArtists)),
-                ButtonSegment(value: 3, label: Text(l10n.musicPlaylists)),
-              ],
-              selected: {_section},
-              onSelectionChanged: (s) {
-                Haptics.selection();
-                setState(() => _section = s.first);
-              },
-            ),
-          ),
-        ),
-        Expanded(
-          child: RefreshIndicator(
-            onRefresh: controller.loadAll,
-            child: switch (_section) {
-              0 => () {
-                  final list = state.songs
-                      .where((s) =>
-                          q.isEmpty ||
-                          s.title.toLowerCase().contains(q) ||
-                          (s.artist?.toLowerCase().contains(q) ?? false))
-                      .toList();
-                  if (list.isEmpty) {
-                    return EmptyState(icon: Icons.music_off_rounded, title: l10n.noMusicFound);
-                  }
-                  return ListView.builder(
-                    itemCount: list.length,
-                    itemBuilder: (_, i) {
-                      final song = list[i];
-                      return _MusicSongTile(
-                        song: song,
-                        onTap: () async {
-                          if (!song.isAvailable) {
-                            context.showSnack(l10n.unavailableDrmReason);
-                            return;
-                          }
-                          await ref.read(audioHandlerProvider).playQueue(list, initialIndex: i);
-                          if (context.mounted) context.push(Routes.nowPlaying);
-                        },
-                        onAddToPlaylist: song.isAvailable
-                            ? () => _pickPlaylistAndAdd(context, ref, song)
-                            : null,
-                      );
-                    },
-                  );
-                }(),
-              1 => _GroupList(
-                  groups: state.albums.where((g) => q.isEmpty || g.title.toLowerCase().contains(q)).toList(),
-                  icon: Icons.album_rounded,
-                  emptyLabel: l10n.noMusicFound,
-                  onTap: (g) => _openGroup(title: g.title, albumId: g.id),
-                ),
-              2 => _GroupList(
-                  groups: state.artists.where((g) => q.isEmpty || g.title.toLowerCase().contains(q)).toList(),
-                  icon: Icons.person_rounded,
-                  emptyLabel: l10n.noMusicFound,
-                  onTap: (g) => _openGroup(title: g.title, artistId: g.id),
-                ),
-              _ => _GroupList(
-                  groups: state.playlists.where((g) => q.isEmpty || g.title.toLowerCase().contains(q)).toList(),
-                  icon: Icons.queue_music_rounded,
-                  emptyLabel: l10n.noMusicFound,
-                  onTap: (g) => _openGroup(title: g.title, playlistId: g.id),
-                ),
-            },
+      ],
+      error: (err, _) => [
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: EmptyStateView(
+            icon: CupertinoIcons.music_albums,
+            title: l10n.musicLibraryTab,
+            body: err.toString(),
+            actionLabel: l10n.retry,
+            onAction: () => ref.invalidate(musicLibraryProvider),
           ),
         ),
       ],
-    );
-  }
-}
-
-class _MusicSongTile extends StatelessWidget {
-  const _MusicSongTile({required this.song, required this.onTap, this.onAddToPlaylist});
-  final AudioTrack song;
-  final VoidCallback onTap;
-  final VoidCallback? onAddToPlaylist;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final available = song.isAvailable;
-    return Opacity(
-      opacity: available ? 1.0 : 0.52,
-      child: ListTile(
-        leading: CircleAvatar(
-          backgroundColor: available
-              ? context.colors.secondaryContainer
-              : context.colors.surfaceContainerHighest,
-          child: Icon(
-            available ? Icons.music_note_rounded : Icons.cloud_off_rounded,
-            color: available
-                ? context.colors.onSecondaryContainer
-                : context.colors.onSurfaceVariant,
-          ),
-        ),
-        title: Text(song.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle: Text(
-          [
-            if (song.artist?.isNotEmpty == true) song.artist!,
-            if (song.album?.isNotEmpty == true) song.album!,
-            if (song.duration > Duration.zero) Formatters.duration(song.duration),
-          ].join(' • '),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        trailing: available
-            ? (onAddToPlaylist != null
-                ? IconButton(
-                    icon: const Icon(Icons.playlist_add_rounded),
-                    onPressed: onAddToPlaylist,
-                  )
-                : null)
-            : Chip(
-                label: Text(l10n.unavailableTrack, style: const TextStyle(fontSize: 11)),
-                padding: EdgeInsets.zero,
-                visualDensity: VisualDensity.compact,
+      data: (snapshot) {
+        if (!snapshot.authorized) {
+          return [
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: EmptyStateView(
+                icon: CupertinoIcons.lock_shield,
+                title: l10n.permissionMusicTitle,
+                body: l10n.permissionMusicBody,
+                actionLabel: l10n.openSettings,
+                onAction: PermissionService.openIosAppSettings,
               ),
-        onTap: onTap,
-      ),
-    );
-  }
-}
+            ),
+          ];
+        }
 
-class _GroupList extends StatelessWidget {
-  const _GroupList({
-    required this.groups,
-    required this.icon,
-    required this.emptyLabel,
-    required this.onTap,
-  });
+        final q = _searchQuery.trim().toLowerCase();
+        final songs = q.isEmpty
+            ? snapshot.songs
+            : snapshot.songs
+                .where(
+                  (s) =>
+                      s.title.toLowerCase().contains(q) ||
+                      s.artist.toLowerCase().contains(q) ||
+                      s.album.toLowerCase().contains(q),
+                )
+                .toList();
 
-  final List<MusicGroup> groups;
-  final IconData icon;
-  final String emptyLabel;
-  final ValueChanged<MusicGroup> onTap;
+        if (_musicBrowseTab == 0) {
+          return [
+            SliverToBoxAdapter(
+              child: CupertinoListSection.insetGrouped(
+                children: songs.map((s) => _songTile(s, songs)).toList(),
+              ),
+            ),
+          ];
+        }
 
-  @override
-  Widget build(BuildContext context) {
-    if (groups.isEmpty) return EmptyState(icon: icon, title: emptyLabel);
-    return ListView.builder(
-      itemCount: groups.length,
-      itemBuilder: (_, i) {
-        final g = groups[i];
-        return ListTile(
-          leading: CircleAvatar(child: Icon(icon)),
-          title: Text(g.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text(
-            [
-              if (g.subtitle?.isNotEmpty == true) g.subtitle!,
-              context.l10n.tracksCount(g.trackCount),
-            ].join(' • '),
+        if (_musicBrowseTab == 1 || _musicBrowseTab == 2) {
+          final grouped = groupBy(
+            songs,
+            (AudioTrack s) => _musicBrowseTab == 1 ? s.album : s.artist,
+          );
+          final entries = grouped.entries.toList();
+          return [
+            SliverToBoxAdapter(
+              child: CupertinoListSection.insetGrouped(
+                children: [
+                  for (final entry in entries) ...[
+                    CupertinoListTile.notched(
+                      title: Text(entry.key),
+                      subtitle: Text('${entry.value.length} songs'),
+                      trailing: Icon(
+                        _expandedGroupKey == entry.key
+                            ? CupertinoIcons.chevron_down
+                            : CupertinoIcons.chevron_forward,
+                        size: 16,
+                        color: AppTheme.secondaryLabel(context),
+                      ),
+                      onTap: () => setState(() {
+                        _expandedGroupKey = _expandedGroupKey == entry.key
+                            ? null
+                            : entry.key;
+                      }),
+                    ),
+                    if (_expandedGroupKey == entry.key)
+                      ...entry.value.map((t) => _songTile(t, entry.value)),
+                  ],
+                ],
+              ),
+            ),
+          ];
+        }
+
+        final playlists = snapshot.playlists;
+        return [
+          SliverToBoxAdapter(
+            child: CupertinoListSection.insetGrouped(
+              children: [
+                for (final pl in playlists) ...[
+                  CupertinoListTile.notched(
+                    leading: Icon(
+                      CupertinoIcons.music_note_list,
+                      color: CupertinoTheme.of(context).primaryColor,
+                    ),
+                    title: Text(pl.name),
+                    subtitle: Text('${pl.songCount} songs'),
+                    trailing: Icon(
+                      _expandedGroupKey == pl.id
+                          ? CupertinoIcons.chevron_down
+                          : CupertinoIcons.chevron_forward,
+                      size: 16,
+                      color: AppTheme.secondaryLabel(context),
+                    ),
+                    onTap: () => setState(() {
+                      _expandedGroupKey =
+                          _expandedGroupKey == pl.id ? null : pl.id;
+                    }),
+                  ),
+                  if (_expandedGroupKey == pl.id)
+                    ...snapshot.songs
+                        .where((s) => pl.songIds.contains(s.id))
+                        .map(
+                          (t) => _songTile(
+                            t,
+                            snapshot.songs
+                                .where((s) => pl.songIds.contains(s.id))
+                                .toList(),
+                          ),
+                        ),
+                ],
+              ],
+            ),
           ),
-          trailing: const Icon(Icons.chevron_right_rounded),
-          onTap: () => onTap(g),
-        );
+        ];
       },
     );
   }
-}
 
-class _PlaylistsTab extends ConsumerWidget {
-  const _PlaylistsTab({required this.onCreate});
-  final VoidCallback onCreate;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final l10n = context.l10n;
-    final playlistsAsync = ref.watch(userAudioPlaylistsProvider);
-    final repo = ref.read(audioLibraryRepositoryProvider);
-
-    return Scaffold(
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: onCreate,
-        icon: const Icon(Icons.add_rounded),
-        label: Text(l10n.newPlaylist),
-      ),
-      body: playlistsAsync.when(
-        loading: () => const LoadingView(),
-        error: (e, _) => ErrorView(error: e),
-        data: (list) {
-          if (list.isEmpty) {
-            return EmptyState(
-              icon: Icons.queue_music_rounded,
-              title: l10n.noPlaylistsTitle,
-              message: l10n.noPlaylistsMessage,
-              actionLabel: l10n.newPlaylist,
-              onAction: onCreate,
-            );
-          }
-          return ListView.builder(
-            padding: const EdgeInsets.only(bottom: 88),
-            itemCount: list.length,
-            itemBuilder: (_, i) {
-              final pl = list[i];
-              return ListTile(
-                leading: CircleAvatar(
-                  backgroundColor: context.colors.tertiaryContainer,
-                  child: Icon(Icons.queue_music_rounded, color: context.colors.onTertiaryContainer),
-                ),
-                title: Text(pl.name),
-                subtitle: Text(Formatters.date(pl.createdAt, context.localeName)),
-                trailing: PopupMenuButton<String>(
-                  onSelected: (action) async {
-                    if (action == 'delete') {
-                      await repo.deletePlaylist(pl.id);
-                    } else if (action == 'rename') {
-                      final c = TextEditingController(text: pl.name);
-                      final name = await showDialog<String>(
-                        context: context,
-                        builder: (d) => AlertDialog(
-                          title: Text(l10n.renameTitle),
-                          content: TextField(controller: c, autofocus: true),
-                          actions: [
-                            TextButton(onPressed: () => Navigator.pop(d), child: Text(l10n.cancel)),
-                            FilledButton(onPressed: () => Navigator.pop(d, c.text.trim()), child: Text(l10n.save)),
-                          ],
-                        ),
-                      );
-                      c.dispose();
-                      if (name != null && name.isNotEmpty) await repo.renamePlaylist(pl.id, name);
-                    }
-                  },
-                  itemBuilder: (_) => [
-                    PopupMenuItem(value: 'rename', child: Text(l10n.rename)),
-                    PopupMenuItem(value: 'delete', child: Text(l10n.delete)),
-                  ],
-                ),
-                onTap: () => context.push(Routes.audioPlaylist(pl.id)),
-              );
-            },
-          );
-        },
+  Widget _songTile(AudioTrack track, List<AudioTrack> contextQueue) {
+    final l10n = AppLocalizations.of(context);
+    return Opacity(
+      opacity: track.isAvailable ? 1.0 : 0.48,
+      child: CupertinoListTile.notched(
+        leadingSize: 44,
+        leading: ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: track.artworkBytes != null
+                ? Image.memory(track.artworkBytes!, fit: BoxFit.cover)
+                : Container(
+                    color: AppTheme.tertiaryFill(context),
+                    child: Icon(
+                      CupertinoIcons.music_albums,
+                      size: 20,
+                      color: AppTheme.secondaryLabel(context),
+                    ),
+                  ),
+          ),
+        ),
+        title: Text(
+          track.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        subtitle: Text(
+          track.isAvailable
+              ? '${track.artist} · ${Formatters.duration(track.duration)}'
+              : '${track.artist} · ${l10n.unavailableDrm}',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        trailing: track.isAvailable
+            ? null
+            : Icon(
+                CupertinoIcons.cloud,
+                size: 18,
+                color: AppTheme.secondaryLabel(context),
+              ),
+        onTap: track.isAvailable
+            ? () {
+                final playable =
+                    contextQueue.where((t) => t.isAvailable).toList();
+                final idx = playable.indexWhere((t) => t.id == track.id);
+                ref.read(audioHandlerProvider).playTracks(
+                      playable,
+                      initialIndex: idx < 0 ? 0 : idx,
+                    );
+              }
+            : null,
       ),
     );
   }

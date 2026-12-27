@@ -1,93 +1,53 @@
-# MediaHub (iOS / Flutter)
+# MediaHub (Flutter + iOS Sideload Edition)
 
-A personal-use Flutter iOS media hub designed to be built on a cloud macOS runner and sideloaded with a **free Apple ID** (Sideloadly or AltStore).
+Personal iOS media hub combining local Photos videos, native/FFmpeg video-to-audio conversion, local + Apple Music library audio playback, and M3U/Xtream IPTV streaming with `media_kit` + native `AVPlayer` Picture-in-Picture fallback.
 
-## Features
-- **Videos**: All iPhone Photos videos (with limited-access picker), album grouping, search, sort (date/name/size/duration), iCloud download progress, Files app import, multi-select batch convert.
-- **Video → Audio Converter**:
-  - Formats: **M4A (AAC)**, **MP3**, **WAV**, **AAC**, **FLAC**, **OPUS**
-  - Bitrates: 96 / 128 / 192 / 256 / 320 kbps · Sample rates: 44.1 / 48 kHz
-  - Instant **AAC stream copy** (no re-encode when source is already AAC)
-  - Engines: Native Swift `AVAssetExportSession` (fast M4A) + `ffmpeg_kit_flutter_new_audio` (FFmpeg 9.1 audio-only variant)
-  - Optional trim, editable output filename, metadata preservation, batch queue, progress & cancel
-  - Saved directly to **Files → On My iPhone → MediaHub → Converted**
-- **Audio**:
-  - **My Audio**: converted & imported files (rename, delete, share, sort, search)
-  - **Music Library**: Swift `MPMediaQuery` bridge (Songs / Albums / Artists / Playlists); DRM & cloud-only Apple Music tracks safely marked **Unavailable**
-  - **Player**: `just_audio` + `audio_service` with background playback, Lock Screen / Control Center controls, artwork, queue reordering, shuffle, repeat, speed, sleep timer, persistent mini-player
-- **Streams / IPTV**:
-  - Direct URL (`.m3u8`, `.ts`, `.mp4`, `.mkv`, etc.) with custom `User-Agent` / `Referer` and history
-  - M3U / M3U8 playlists (URL or local `.m3u` import) parsed in a background isolate with indexed SQLite storage (smooth with 10,000+ channels), `#EXTINF`, `#EXTGRP`, `#EXTVLCOPT`, and pipe headers
-  - Xtream Codes login (multiple accounts stored securely in iOS Keychain) with Live TV, Movies (VOD), Series/Seasons/Episodes, account status & expiry
-- **Video Player**:
-  - `media_kit` (`libmpv`) main engine + Swift `AVPlayerViewController` **native Picture-in-Picture** fallback for MP4/MOV/M4V/HLS (`.m3u8`)
-  - Background audio, audio & subtitle track selector, external `.srt/.vtt` import, playback speed (0.25x–3x), aspect ratios, rotation lock, resume playback, live auto-reconnect, gestures (horizontal seek, left vertical brightness, right vertical volume, double-tap ±10s, pinch zoom/fill)
-- **UI**: Material 3 (dark default / light / system), full English + **Arabic (RTL)** localization, haptics, storage stats & cache cleaner, in-app log viewer.
+## Maintained Package Choices
 
----
+- **`ffmpeg_kit_flutter_new_audio`**: Replaces the archived `arthenica/ffmpeg_kit_flutter` (discontinued in 2025). Uses the slim audio-only build for MP3, WAV, FLAC, OPUS, and stream copy while native `AVAssetExportSession` handles fast M4A conversion.
+- **`drift` + `drift_flutter`**: Chosen over Isar v3, which has been unmaintained with analyzer conflicts on newer Dart SDKs.
+- **`media_kit` + native `AVPlayer` PiP view**: `media_kit` (libmpv) handles raw `.ts`, `.mkv`, custom HTTP headers, and IPTV streams that AVPlayer rejects; when the user triggers PiP on HLS (`.m3u8`) or MP4/MOV content, MediaHub hands off cleanly to a native Swift `AVPlayerLayer` + `AVPictureInPictureController` view.
+- **Native Swift `MPMediaQuery` channel**: Avoids unmaintained third-party iOS music query plugins and explicitly flags DRM/iCloud-only Apple Music tracks as unavailable instead of crashing.
 
-## Changing the Bundle Identifier (Optional)
-Default: `com.myname.mediahub`
+## Windows-to-iPhone Build & Sideload Guide (No Mac Required)
 
-Before pushing, replace `com.myname.mediahub` inside `ios/Runner.xcodeproj/project.pbxproj` if you want a unique ID (Sideloadly/AltStore can also change it automatically during signing).
+1. **Unzip & Initialize Git on Windows**
+   - Extract `MediaHub-Flutter-iOS.zip` to `C:\dev\mediahub`.
+   - Open PowerShell inside the folder:
+     ```powershell
+     git init
+     git branch -M main
+     git add .
+     git commit -m "Initial MediaHub iOS project"
+     ```
+2. **Push to GitHub**
+   - Create a private repository on GitHub (e.g. `mediahub-ios`).
+   - Run:
+     ```powershell
+     git remote add origin https://github.com/<your-username>/mediahub-ios.git
+     git push -u origin main
+     ```
+3. **Run the macOS GitHub Actions Workflow**
+   - Open your GitHub repo → **Actions** tab → **Build Unsigned iOS IPA (MediaHub)** → **Run workflow**.
+   - Optionally enter a unique Bundle ID such as `com.yourname.mediahub` (or leave the default).
+   - Wait ~6–10 minutes for `macos-latest` to run `configure_ios_project.rb`, `build_runner`, `pod install`, `flutter build ios --release --no-codesign`, and package `MediaHub.ipa`.
+4. **Download `MediaHub.ipa`**
+   - Open the completed workflow run → **Artifacts** → download **`MediaHub-iOS-Unsigned-IPA`** and unzip `MediaHub.ipa`.
+5. **Install via Sideloadly (Recommended on Windows) or AltStore**
+   - **Sideloadly**: Connect iPhone via USB → open Sideloadly → drag `MediaHub.ipa` into the IPA slot → enter your free Apple ID → click **Start**.
+   - **AltStore**: Install AltServer on Windows → connect iPhone → install AltStore → transfer `MediaHub.ipa` to iPhone Files → open in AltStore to sign & install.
+6. **Trust Your Free Developer Certificate on iPhone**
+   - On iPhone open **Settings → General → VPN & Device Management** → tap your Apple ID under **Developer App** → tap **Trust**.
+   - On iOS 16+, also enable **Settings → Privacy & Security → Developer Mode** and reboot if prompted.
+7. **Re-Sign Every 7 Days**
+   - Free Apple ID profiles expire after 7 days. Re-run Sideloadly (or enable Sideloadly Wi-Fi auto-refresh / AltStore background refresh over the same Wi-Fi) without deleting the app so all converted audio, playlists, and Drift DB records stay intact.
 
----
+### Alternative Cloud Builder: Codemagic
+Connect the same GitHub repository in **codemagic.yaml** mode on [codemagic.io](https://codemagic.io) (500 free macOS M2 minutes/month). Select the `ios-unsigned-sideload` workflow and download `build/MediaHub.ipa` from the build artifacts.
 
-## Building `MediaHub.ipa` on Windows (No Mac Required)
+## Honest iOS Limitations
 
-### Option A: GitHub Actions (Free)
-1. Unzip `MediaHub-iOS-Flutter.zip` to a folder on Windows (e.g. `C:\dev\mediahub`).
-2. Create a new repository on [GitHub](https://github.com/new) (public or private).
-3. Open PowerShell inside the `mediahub` folder and run:
-   ```powershell
-   git init
-   git add .
-   git commit -m "Initial MediaHub commit"
-   git branch -M main
-   git remote add origin https://github.com/<YOUR_USER>/<YOUR_REPO>.git
-   git push -u origin main
-   ```
-4. Open your repo on GitHub → **Actions** tab → **Build Unsigned iOS IPA** (runs automatically on push, or click **Run workflow**).
-5. When it turns green (~8–15 min), click the workflow run and download **`MediaHub-unsigned-ipa`** from **Artifacts**.
-6. Extract the zip to get **`MediaHub.ipa`**.
-
-### Option B: Codemagic (Alternative)
-1. Sign in to [codemagic.io](https://codemagic.io) with your GitHub account.
-2. Add your repository — Codemagic automatically detects `codemagic.yaml`.
-3. Run the **MediaHub Unsigned iOS IPA** workflow and download `MediaHub.ipa` from the build artifacts.
-
----
-
-## Installing on iPhone (Free Apple ID)
-
-### Using Sideloadly (Windows)
-1. Install **iTunes** (non-Microsoft Store version) and **iCloud for Windows** (or Apple Devices driver).
-2. Download **Sideloadly** from [sideloadly.io](https://sideloadly.io).
-3. Connect your iPhone via USB and tap **Trust** on the iPhone.
-4. Drag `MediaHub.ipa` into Sideloadly, enter your Apple ID email, click **Start**, and complete 2FA if prompted.
-
-### Using AltStore (Windows)
-1. Install **AltServer** on Windows and install **AltStore** onto your iPhone.
-2. Copy `MediaHub.ipa` to your iPhone (Files app / AirDrop / Google Drive).
-3. Open **AltStore → My Apps → `+`** and select `MediaHub.ipa`.
-
-### First Launch: Trust Developer Profile
-On your iPhone:
-1. Go to **Settings → General → VPN & Device Management**.
-2. Under **Developer App**, tap your Apple ID email → **Trust**.
-3. On iOS 16+, also enable **Settings → Privacy & Security → Developer Mode** (requires a quick restart).
-
-### Re-signing Every 7 Days
-- With a **free Apple ID**, Apple revokes sideloaded app certificates after **7 days** (maximum 3 active sideloaded apps per iPhone).
-- To refresh:
-  - **AltStore**: Open AltStore over the same Wi-Fi as your PC running AltServer and tap **Refresh All** (keeps all app data!).
-  - **Sideloadly**: Re-run Sideloadly with the same Apple ID and `MediaHub.ipa` **without deleting the app first** (keeps all converted audio, playlists, and accounts!).
-
----
-
-## Known iOS Limitations (Honest Notes)
-- **DRM / Apple Music cloud songs**: Third-party apps cannot play or convert DRM-protected Apple Music tracks or non-downloaded cloud items. MediaHub marks them as **Unavailable** safely instead of crashing.
-- **Folder scanning**: iOS sandboxing prevents scanning arbitrary folders outside Photos, Music, and files explicitly imported/opened into MediaHub.
-- **Picture-in-Picture (PiP)**: Apple's native iOS PiP requires `AVPlayer`. MP4, MOV, M4V, and HLS (`.m3u8`) support native PiP via MediaHub's `AVPlayerViewController` fallback. Raw `.ts` / `.mkv` IPTV streams play via `libmpv` without native PiP.
-- **iCloud-only Photos videos**: Must finish downloading from iCloud before playback or conversion.
-- **Open in MediaHub**: Uses `CFBundleDocumentTypes` (works with a free Apple ID). Share Extensions requiring App Groups are intentionally omitted because App Groups need a paid Apple Developer account.
+- **DRM & Apple Music Cloud Tracks**: Songs streamed via Apple Music subscription or protected by FairPlay DRM have `assetURL == nil` in `MPMediaQuery`. iOS strictly blocks playback/export outside the Apple Music app; MediaHub marks them as **Unavailable (DRM/Cloud)** rather than crashing.
+- **Sandboxed File System**: iOS does not allow scanning arbitrary folders outside the Photos library, Music library, and files explicitly imported via the iOS Files picker or shared via "Open in MediaHub". Converted audio is written to `Documents/Converted` and exposed in the iOS Files app via `UIFileSharingEnabled`.
+- **Picture-in-Picture (PiP) Codec Boundary**: Native iOS PiP requires `AVPlayerLayer`. HLS (`.m3u8`) and MP4/MOV/M4V files support full system PiP via the Swift fallback player; raw MPEG-TS (`.ts`) and Matroska (`.mkv`) play via `media_kit` (libmpv) with background audio enabled, but cannot enter native iOS PiP without transmuxing.
+- **Free Apple ID Limits**: Maximum 3 active sideloaded apps per device, 7-day certificate expiry, and no Push Notifications / iCloud Containers / App Groups.

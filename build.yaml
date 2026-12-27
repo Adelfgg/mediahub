@@ -1,15 +1,19 @@
-global_options:
-  drift_dev:not_shared:
-    runs_before:
-      - riverpod_generator:riverpod_generator
-
 targets:
   $default:
+    sources:
+      - lib/core/database/app_database.dart
+      - pubspec.yaml
+      - $package$
     builders:
       drift_dev:
-        enabled: false
-      drift_dev:not_shared:
         enabled: true
-        options:
-          store_date_time_values_as_text: false
-          named_parameters: true
+        generate_for:
+          - lib/core/database/app_database.dart
+      drift_dev:preparing_builder:
+        generate_for:
+          - lib/core/database/app_database.dart
+      drift_dev:not_shared:
+        enabled: false
+      source_gen:combining_builder:
+        generate_for:
+          - lib/core/database/app_database.dart

@@ -12,6 +12,8 @@ workflows:
     scripts:
       - name: Bootstrap Xcode project if absent
         script: |
+          set -euo pipefail
+          flutter config --no-enable-swift-package-manager
           if [ ! -d "ios/Runner.xcodeproj" ]; then
             mkdir -p /tmp/mediahub_ios_backup
             cp -R ios/Runner/* /tmp/mediahub_ios_backup/
@@ -23,10 +25,12 @@ workflows:
             cp /tmp/mediahub_ios_backup/Podfile ios/Podfile
             rm -rf /tmp/mediahub_ios_backup
           fi
+          rm -rf ios/Flutter/ephemeral/Packages
           ruby scripts/configure_ios_project.rb "${BUNDLE_ID}"
       - name: Pub get & localizations
         script: |
           set -euo pipefail
+          flutter config --no-enable-swift-package-manager
           flutter pub get
           flutter gen-l10n
       - name: CocoaPods install

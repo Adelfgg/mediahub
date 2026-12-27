@@ -84,20 +84,41 @@ if File.exist?(entitlements_path)
   runner_group.files.find { |f| f.path == entitlements_name } || runner_group.new_file(entitlements_name)
 end
 
+project.targets.each do |target|
+  target.build_configurations.each do |config|
+    settings = config.build_settings
+    settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
+    settings['SWIFT_VERSION'] = '5.0'
+    settings['ENABLE_BITCODE'] = 'NO'
+    settings['CODE_SIGN_STYLE'] = 'Manual'
+    settings['CODE_SIGNING_ALLOWED'] = 'NO'
+    settings['CODE_SIGNING_REQUIRED'] = 'NO'
+    settings['CODE_SIGN_IDENTITY'] = ''
+    settings['EXPANDED_CODE_SIGN_IDENTITY'] = ''
+    settings['DEVELOPMENT_TEAM'] = ''
+    settings['PROVISIONING_PROFILE_SPECIFIER'] = ''
+  end
+end
+
 runner_target.build_configurations.each do |config|
   settings = config.build_settings
-  settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
   settings['PRODUCT_BUNDLE_IDENTIFIER'] = bundle_id
-  settings['SWIFT_VERSION'] = '5.0'
   settings['CODE_SIGN_ENTITLEMENTS'] = 'Runner/Runner.entitlements'
-  settings['ENABLE_BITCODE'] = 'NO'
   settings['ASSETCATALOG_COMPILER_APPICON_NAME'] = 'AppIcon'
   settings['ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS'] = 'YES'
 end
 
 project.build_configurations.each do |config|
-  config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
+  settings = config.build_settings
+  settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
+  settings['CODE_SIGN_STYLE'] = 'Manual'
+  settings['CODE_SIGNING_ALLOWED'] = 'NO'
+  settings['CODE_SIGNING_REQUIRED'] = 'NO'
+  settings['CODE_SIGN_IDENTITY'] = ''
+  settings['EXPANDED_CODE_SIGN_IDENTITY'] = ''
+  settings['DEVELOPMENT_TEAM'] = ''
+  settings['PROVISIONING_PROFILE_SPECIFIER'] = ''
 end
 
 project.save
-puts "Configured Runner.xcodeproj with bundle ID #{bundle_id}, AppIcon, and iOS 15.0 target."
+puts "Configured Runner.xcodeproj with bundle ID #{bundle_id}, unsigned CI signing settings, AppIcon, and iOS 15.0 target."

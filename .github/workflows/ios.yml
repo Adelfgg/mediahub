@@ -38,6 +38,7 @@ jobs:
 
       - name: Bootstrap Xcode iOS scaffolding if missing (for Windows repos)
         run: |
+          flutter config --no-enable-swift-package-manager
           if [ ! -d "ios/Runner.xcodeproj" ]; then
             echo "ios/Runner.xcodeproj not found — generating clean iOS project while preserving custom Runner files, AppIcon, and LaunchScreen..."
             mkdir -p /tmp/mediahub_ios_backup
@@ -50,6 +51,7 @@ jobs:
             cp /tmp/mediahub_ios_backup/Podfile ios/Podfile
             rm -rf /tmp/mediahub_ios_backup
           fi
+          rm -rf ios/Flutter/ephemeral/Packages
 
       - name: Register Swift platform channels, generate all AppIcon sizes & set iOS 15+ config
         run: ruby scripts/configure_ios_project.rb "${BUNDLE_ID}"

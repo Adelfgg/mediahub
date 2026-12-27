@@ -57,10 +57,8 @@ jobs:
       - name: Install Dart dependencies
         run: flutter pub get
 
-      - name: Generate localizations and Drift database code
-        run: |
-          flutter gen-l10n
-          dart run build_runner build --delete-conflicting-outputs --build-filter="lib/core/database/app_database.g.dart"
+      - name: Generate localizations
+        run: flutter gen-l10n
 
       - name: Install CocoaPods
         working-directory: ios

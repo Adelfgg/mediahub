@@ -5,7 +5,7 @@ Personal iOS media hub combining local Photos videos, native/FFmpeg video-to-aud
 ## Maintained Package Choices
 
 - **`ffmpeg_kit_flutter_new_audio`**: Replaces the archived `arthenica/ffmpeg_kit_flutter` (discontinued in 2025). Uses the slim audio-only build for MP3, WAV, FLAC, OPUS, and stream copy while native `AVAssetExportSession` handles fast M4A conversion.
-- **`drift` + `drift_flutter`**: Chosen over Isar v3, which has been unmaintained with analyzer conflicts on newer Dart SDKs.
+- **`sqflite`**: Uses native iOS `libsqlite3` directly with indexed batch transactions for 10,000+ IPTV channels and zero `build_runner` codegen overhead.
 - **`media_kit` + native `AVPlayer` PiP view**: `media_kit` (libmpv) handles raw `.ts`, `.mkv`, custom HTTP headers, and IPTV streams that AVPlayer rejects; when the user triggers PiP on HLS (`.m3u8`) or MP4/MOV content, MediaHub hands off cleanly to a native Swift `AVPlayerLayer` + `AVPictureInPictureController` view.
 - **Native Swift `MPMediaQuery` channel**: Avoids unmaintained third-party iOS music query plugins and explicitly flags DRM/iCloud-only Apple Music tracks as unavailable instead of crashing.
 
@@ -30,7 +30,7 @@ Personal iOS media hub combining local Photos videos, native/FFmpeg video-to-aud
 3. **Run the macOS GitHub Actions Workflow**
    - Open your GitHub repo → **Actions** tab → **Build Unsigned iOS IPA (MediaHub)** → **Run workflow**.
    - Optionally enter a unique Bundle ID such as `com.yourname.mediahub` (or leave the default).
-   - Wait ~6–10 minutes for `macos-latest` to run `configure_ios_project.rb`, `build_runner`, `pod install`, `flutter build ios --release --no-codesign`, and package `MediaHub.ipa`.
+    - Wait ~6–10 minutes for `macos-latest` to run `configure_ios_project.rb`, `flutter gen-l10n`, `pod install`, `flutter build ios --release --no-codesign`, and package `MediaHub.ipa`.
 4. **Download `MediaHub.ipa`**
    - Open the completed workflow run → **Artifacts** → download **`MediaHub-iOS-Unsigned-IPA`** and unzip `MediaHub.ipa`.
 5. **Install via Sideloadly (Recommended on Windows) or AltStore**
@@ -40,7 +40,7 @@ Personal iOS media hub combining local Photos videos, native/FFmpeg video-to-aud
    - On iPhone open **Settings → General → VPN & Device Management** → tap your Apple ID under **Developer App** → tap **Trust**.
    - On iOS 16+, also enable **Settings → Privacy & Security → Developer Mode** and reboot if prompted.
 7. **Re-Sign Every 7 Days**
-   - Free Apple ID profiles expire after 7 days. Re-run Sideloadly (or enable Sideloadly Wi-Fi auto-refresh / AltStore background refresh over the same Wi-Fi) without deleting the app so all converted audio, playlists, and Drift DB records stay intact.
+   - Free Apple ID profiles expire after 7 days. Re-run Sideloadly (or enable Sideloadly Wi-Fi auto-refresh / AltStore background refresh over the same Wi-Fi) without deleting the app so all converted audio, playlists, and SQLite database records stay intact.
 
 ### Alternative Cloud Builder: Codemagic
 Connect the same GitHub repository in **codemagic.yaml** mode on [codemagic.io](https://codemagic.io) (500 free macOS M2 minutes/month). Select the `ios-unsigned-sideload` workflow and download `build/MediaHub.ipa` from the build artifacts.

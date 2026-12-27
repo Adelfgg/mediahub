@@ -18,10 +18,8 @@ dependencies:
   flutter_riverpod: ^2.6.1
   go_router: ^14.8.1
 
-  # Local database (Drift chosen over Isar because Isar v3 is unmaintained on recent Dart SDKs)
-  drift: ^2.24.0
-  drift_flutter: ^0.2.4
-  sqlite3_flutter_libs: ^0.5.30
+  # Local SQLite database (sqflite uses native iOS libsqlite3 with zero code generation)
+  sqflite: ^2.4.2
 
   # Preferences & secure credentials
   shared_preferences: ^2.5.2
@@ -63,8 +61,6 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^5.0.0
-  build_runner: ^2.4.15
-  drift_dev: ^2.24.0
 
 flutter:
   uses-material-design: true
